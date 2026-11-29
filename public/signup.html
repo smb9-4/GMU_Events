@@ -127,11 +127,26 @@
       const show = (m) => { err.textContent = m; err.classList.remove('hidden'); err.scrollIntoView({ behavior: 'smooth', block: 'center' }); };
       err.classList.add('hidden');
 
+      const name = f.name.value.trim();
+      const phone = f.phone.value.replace(/\D/g, '').slice(-10);
+      const email = f.email.value.trim();
+      const dept = f.dept.value.trim();
+      const sem = f.sem.value.trim();
+      const section = f.section.value.trim();
+      const college = f.college.value.trim();
+
+      if (name.length < 2) return show('Please enter your full name.');
+      if (!/^[6-9]\d{9}$/.test(phone)) return show('Please enter a valid 10-digit mobile number.');
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) return show('Please enter a valid email address.');
+      if (!dept) return show('Please enter your department.');
+      if (!sem) return show('Please select your semester.');
+      if (!section) return show('Please select your section (A to J).');
+      if (!college) return show('Please enter your college.');
+
       btn.disabled = true; btn.textContent = 'Creating account…';
       try {
         await API.post('/api/auth/signup', {
-          name: f.name.value, phone: f.phone.value, email: f.email.value,
-          dept: f.dept.value, sem: f.sem.value, section: f.section.value, college: f.college.value,
+          name, phone: f.phone.value, email, dept, sem, section, college,
         });
         location.replace('/student.html');
       } catch (ex) {
