@@ -19,6 +19,13 @@ function clearSession(res) {
   res.clearCookie(COOKIE);
 }
 
+const userCache = new Map();
+const USER_CACHE_TTL_MS = 15000;
+
+function invalidateUserCache(userId) {
+  if (userId) userCache.delete(String(userId));
+}
+
 async function currentUser(req) {
   const authHdr = String(req.headers.authorization || '');
   const bearer = authHdr.startsWith('Bearer ') ? authHdr.slice(7).trim() : '';
@@ -26,7 +33,27 @@ async function currentUser(req) {
   if (!token) return null;
   try {
     const payload = jwt.verify(token, process.env.JWT_SECRET);
-    return await User.findById(payload.id);
+    const id = String(payload.id);
+    const cached = userCache.get(id);
+    if (cached && cached.exp > Date.now()) return cached.user;
+
+    const u = await User.findById(id).select('-passwordHash').lean();
+    if (!u) return null;
+    u.id = u._id;
+    u.toPublic = () => ({
+      id: u._id,
+      name: u.name,
+      email: u.email,
+      phone: u.phone,
+      dept: u.dept,
+      sem: u.sem,
+      college: u.college,
+      role: u.role,
+      createdAt: u.createdAt,
+      lastLoginAt: u.lastLoginAt,
+    });
+    userCache.set(id, { user: u, exp: Date.now() + USER_CACHE_TTL_MS });
+    return u;
   } catch {
     return null;
   }
@@ -52,4 +79,4 @@ function httpError(status, message) {
   return err;
 }
 
-module.exports = { auth, setSession, clearSession, httpError };
+module.exports = { auth, setSession, clearSession, httpError, invalidateUserCache };

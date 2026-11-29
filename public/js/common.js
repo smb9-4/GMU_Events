@@ -4,6 +4,16 @@ const API_BASE = /(web\.app|firebaseapp\.com)$/i.test(location.hostname)
   ? 'https://gmu-events.onrender.com'
   : '';
 const TOKEN_KEY = 'gmu_auth_token';
+const USER_KEY = 'gmu_user_cache';
+const SWR_PREFIX = 'gmu_swr_v1:';
+
+if (API_BASE && document.head) {
+  const pre = document.createElement('link');
+  pre.rel = 'preconnect';
+  pre.href = API_BASE;
+  pre.crossOrigin = 'anonymous';
+  document.head.appendChild(pre);
+}
 
 function getToken() {
   try { return localStorage.getItem(TOKEN_KEY) || ''; } catch { return ''; }
@@ -14,12 +24,44 @@ function setToken(t) {
     else localStorage.removeItem(TOKEN_KEY);
   } catch { /* ignore */ }
 }
+function getCachedUser() {
+  try {
+    const raw = sessionStorage.getItem(USER_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch { return null; }
+}
+function setCachedUser(u) {
+  try {
+    if (u) sessionStorage.setItem(USER_KEY, JSON.stringify(u));
+    else sessionStorage.removeItem(USER_KEY);
+  } catch { /* ignore */ }
+}
+function readSwr(url) {
+  try {
+    const raw = sessionStorage.getItem(SWR_PREFIX + url);
+    return raw ? JSON.parse(raw) : null;
+  } catch { return null; }
+}
+function writeSwr(url, data) {
+  try {
+    sessionStorage.setItem(SWR_PREFIX + url, JSON.stringify(data));
+  } catch { /* ignore quota errors */ }
+}
+function clearAllSwr() {
+  try {
+    Object.keys(sessionStorage).forEach((k) => {
+      if (k.startsWith(SWR_PREFIX) || k === USER_KEY) sessionStorage.removeItem(k);
+    });
+  } catch { /* ignore */ }
+}
 function apiUrl(path) {
   return API_BASE && path.startsWith('/') ? API_BASE + path : path;
 }
 
+const _inFlightGets = new Map();
+
 const API = {
-  async req(method, url, body) {
+  async rawReq(method, url, body) {
     const headers = {};
     const token = getToken();
     if (token) headers.Authorization = `Bearer ${token}`;
@@ -37,14 +79,36 @@ const API = {
     let data = null;
     try { data = await res.json(); } catch { /* empty body */ }
     if (!res.ok) {
-      if (res.status === 401 && url === '/api/auth/me') setToken(null);
+      if (res.status === 401 && url === '/api/auth/me') {
+        setToken(null);
+        setCachedUser(null);
+      }
       const err = new Error((data && data.error) || `Request failed (${res.status})`);
       err.status = res.status;
       err.data = data;
       throw err;
     }
     if (data && data.token) setToken(data.token);
+    if (data && data.user && url.startsWith('/api/auth/')) setCachedUser(data.user);
     return data;
+  },
+  req(method, url, body) {
+    if (method === 'GET') {
+      const hit = _inFlightGets.get(url);
+      if (hit && hit.exp > Date.now()) return hit.p;
+      const p = this.rawReq('GET', url).then((data) => {
+        writeSwr(url, data);
+        return data;
+      }, (err) => {
+        _inFlightGets.delete(url);
+        throw err;
+      });
+      _inFlightGets.set(url, { p, exp: Date.now() + 3000 });
+      return p;
+    }
+    clearAllSwr();
+    _inFlightGets.clear();
+    return this.rawReq(method, url, body);
   },
   get(url) { return this.req('GET', url); },
   post(url, body = {}) { return this.req('POST', url, body); },
@@ -52,18 +116,44 @@ const API = {
   del(url) { return this.req('DELETE', url); },
 };
 
+function prefetchApi(url) {
+  if (!url || !getToken() && API_BASE) return;
+  const hit = _inFlightGets.get(url);
+  if (hit && hit.exp > Date.now()) return;
+  API.get(url).catch(() => {});
+}
+
 function homeFor(role) {
   if (role === 'admin') return '/admin.html';
   if (role === 'volunteer') return '/volunteer.html';
   return '/student.html';
 }
 
-/** Makes sure someone is logged in (and has one of the given roles). Redirects otherwise. */
+/** Makes sure someone is logged in (and has one of the given roles). Uses cached user immediately to avoid auth waterfall. */
 let __requiredRoles = null;
 async function requireUser(roles) {
   __requiredRoles = roles || null;
+  const cached = getCachedUser();
+  if (cached && (!roles || roles.includes(cached.role))) {
+    renderUserBox(cached);
+    renderFooter();
+    // Revalidate session in background without blocking page render or data fetches
+    API.rawReq('GET', '/api/auth/me').then(({ user }) => {
+      setCachedUser(user);
+      if (roles && !roles.includes(user.role)) location.replace(homeFor(user.role));
+      else renderUserBox(user);
+    }).catch((err) => {
+      if (err?.status === 401 || err?.status === 403) {
+        clearAllSwr();
+        location.replace('/?next=' + encodeURIComponent(location.pathname + location.search));
+      }
+    });
+    return cached;
+  }
+
   try {
-    const { user } = await API.get('/api/auth/me');
+    const { user } = await API.rawReq('GET', '/api/auth/me');
+    setCachedUser(user);
     if (roles && !roles.includes(user.role)) {
       location.replace(homeFor(user.role));
       return null;
@@ -72,21 +162,24 @@ async function requireUser(roles) {
     renderFooter();
     return user;
   } catch {
+    clearAllSwr();
     location.replace('/?next=' + encodeURIComponent(location.pathname + location.search));
     return null;
   }
 }
 
 window.addEventListener('pageshow', async (e) => {
-  if (!e.persisted && document.visibilityState !== 'visible') return;
+  if (!e.persisted) return;
   if (__requiredRoles === null && !document.getElementById('userBox')) return;
   try {
-    const { user } = await API.get('/api/auth/me');
+    const { user } = await API.rawReq('GET', '/api/auth/me');
+    setCachedUser(user);
     if (__requiredRoles && !__requiredRoles.includes(user.role)) {
       location.replace(homeFor(user.role));
     }
   } catch {
     if (document.getElementById('userBox')) {
+      clearAllSwr();
       location.replace('/');
     }
   }
@@ -130,6 +223,7 @@ function renderUserBox(user) {
   document.getElementById('logoutBtn').onclick = async () => {
     try { await API.post('/api/auth/logout'); } catch { /* ignore */ }
     setToken(null);
+    clearAllSwr();
     location.href = '/';
   };
 }
@@ -394,6 +488,39 @@ function setupSharedControls() {
     });
     wrap.appendChild(button);
   });
+
+  // Prefetch target HTML & API data on hover/touchstart so navigation feels instant
+  const prefetchedPages = new Set();
+  const warmTarget = (e) => {
+    const target = e.target.closest('a[href], [data-event-href], [data-myev-href]');
+    if (!target) return;
+    const rawHref = target.getAttribute('href') || target.dataset.eventHref || target.dataset.myevHref;
+    if (!rawHref || rawHref.startsWith('#') || rawHref.startsWith('http') || rawHref.includes('/ticket.pdf')) return;
+
+    try {
+      const u = new URL(rawHref, location.origin);
+      if (u.origin !== location.origin) return;
+      if (!prefetchedPages.has(u.pathname + u.search)) {
+        prefetchedPages.add(u.pathname + u.search);
+        const link = document.createElement('link');
+        link.rel = 'prefetch';
+        link.as = 'document';
+        link.href = u.pathname + u.search;
+        document.head.appendChild(link);
+      }
+      const id = u.searchParams.get('id');
+      if (id && (u.pathname === '/event-details.html' || u.pathname === '/event.html')) {
+        prefetchApi(`/api/events/${id}/seats`);
+      } else if (id && u.pathname === '/ticket.html') {
+        prefetchApi(`/api/bookings/${id}`);
+      } else if (u.pathname === '/student.html') {
+        prefetchApi('/api/events');
+        prefetchApi('/api/bookings/mine');
+      }
+    } catch { /* ignore */ }
+  };
+  document.addEventListener('pointerenter', warmTarget, { capture: true, passive: true });
+  document.addEventListener('touchstart', warmTarget, { capture: true, passive: true });
 }
 
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', setupSharedControls);

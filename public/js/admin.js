@@ -58,16 +58,23 @@ function showView(v) {
 
 /* ---------------- Overview ---------------- */
 async function loadOverview() {
-  try {
-    const [ev, ov] = await Promise.all([API.get('/api/events'), API.get('/api/admin/overview')]);
+  const paintOverview = (ev, ov) => {
+    if (!ev || !ov) return;
     events = ev.events;
     renderHero(ov);
     renderKpis(ov.totals);
     renderEventList();
     renderFeed(ov.recent);
     renderBars(ov.signups);
+  };
+  const cachedEv = readSwr('/api/events');
+  const cachedOv = readSwr('/api/admin/overview');
+  if (cachedEv && cachedOv) paintOverview(cachedEv, cachedOv);
+  try {
+    const [ev, ov] = await Promise.all([API.get('/api/events'), API.get('/api/admin/overview')]);
+    paintOverview(ev, ov);
   } catch (e) {
-    toast(e.message, 'err');
+    if (!cachedEv || !cachedOv) toast(e.message, 'err');
   }
 }
 
@@ -290,33 +297,48 @@ function openCreate() {
 async function openManage(id) {
   stopPoll();
   showView('manage');
-  $('mTitle').textContent = 'Loading…';
-  $('mStats').innerHTML = '';
-  try {
-    seatState = await API.get(`/api/events/${id}/seats`);
-  } catch (e) {
-    toast(e.message, 'err');
-    return showMain('events');
-  }
-  current = seatState.event;
-  $('mTitle').textContent = current.title;
-
-  $('rowSelect').innerHTML = seatState.layout.rows.map((r) => `<option value="${r.label}">Row ${r.label}</option>`).join('');
-  $('adminLegend').innerHTML = legendHtml(['available', 'closed', 'booked', 'scanned', 'locked']);
-
-  $('adminMap').innerHTML = '';
-  $('adminMap').className = '';
-  adminMap = new SeatMap($('adminMap'), { layout: seatState.layout, onSeatTap: onAdminSeatTap, mode: 'admin' });
-  renderManage();
-  showManageTab('seats');
-
-  openCreateWizard($('editFormBox'), async () => {
-    const full = await API.get(`/api/events/${current.id}`);
-    current = full.event;
+  const url = `/api/events/${id}/seats`;
+  let mounted = false;
+  const mountManage = (nextState) => {
+    seatState = nextState;
+    current = seatState.event;
     $('mTitle').textContent = current.title;
-    refreshManage();
-  }, () => showManageTab('seats'), current);
-  $('deleteEventBtn').onclick = deleteEvent;
+    if (!mounted) {
+      mounted = true;
+      $('rowSelect').innerHTML = seatState.layout.rows.map((r) => `<option value="${r.label}">Row ${r.label}</option>`).join('');
+      $('adminLegend').innerHTML = legendHtml(['available', 'closed', 'booked', 'scanned', 'locked']);
+      $('adminMap').innerHTML = '';
+      $('adminMap').className = '';
+      adminMap = new SeatMap($('adminMap'), { layout: seatState.layout, onSeatTap: onAdminSeatTap, mode: 'admin' });
+      showManageTab('seats');
+      openCreateWizard($('editFormBox'), async () => {
+        const full = await API.get(`/api/events/${current.id}`);
+        current = full.event;
+        $('mTitle').textContent = current.title;
+        refreshManage();
+      }, () => showManageTab('seats'), current);
+      $('deleteEventBtn').onclick = deleteEvent;
+    }
+    renderManage();
+  };
+
+  const cached = readSwr(url);
+  if (cached) {
+    mountManage(cached);
+  } else {
+    $('mTitle').textContent = 'Loading…';
+    $('mStats').innerHTML = '';
+  }
+
+  try {
+    const fresh = await API.get(url);
+    mountManage(fresh);
+  } catch (e) {
+    if (!mounted) {
+      toast(e.message, 'err');
+      return showMain('events');
+    }
+  }
   pollTimer = setInterval(() => { if (!document.hidden) refreshManage(); }, 10000);
 }
 

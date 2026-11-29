@@ -56,7 +56,7 @@
     </section>
   </main>
 
-  <script src="/js/common.js?v=2"></script>
+  <script src="/js/common.js?v=3"></script>
   <script>
     const tabsEl = document.getElementById('tabs');
     tabsEl.innerHTML = tabsEl.innerHTML
@@ -81,11 +81,24 @@
       if (location.hash === '#tickets') tabsEl.querySelector('[data-tab="tickets"]').click();
       if (location.hash === '#myevents') tabsEl.querySelector('[data-tab="myevents"]').click();
 
-      const [{ events }, { bookings }] = await Promise.all([API.get('/api/events'), API.get('/api/bookings/mine')]);
-      renderHero(events);
-      renderEvents(events);
-      renderTickets(bookings);
-      renderMyEvents(bookings, events);
+      const renderAll = (evData, bkData) => {
+        if (!evData || !bkData) return;
+        renderHero(evData.events);
+        renderEvents(evData.events);
+        renderTickets(bkData.bookings);
+        renderMyEvents(bkData.bookings, evData.events);
+      };
+
+      const cachedEv = readSwr('/api/events');
+      const cachedBk = readSwr('/api/bookings/mine');
+      if (cachedEv && cachedBk) renderAll(cachedEv, cachedBk);
+
+      try {
+        const [evData, bkData] = await Promise.all([API.get('/api/events'), API.get('/api/bookings/mine')]);
+        renderAll(evData, bkData);
+      } catch (e) {
+        if (!cachedEv || !cachedBk) toast(e.message, 'err');
+      }
     })();
 
     function renderHero(events) {

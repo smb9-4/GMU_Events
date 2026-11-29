@@ -81,17 +81,25 @@ function showTab(tab) {
 
 async function refreshAll() {
   if (!eventId) return;
-  try {
-    const [a, s] = await Promise.all([
-      API.get(`/api/volunteer/events/${eventId}/attendees`),
-      API.get(`/api/events/${eventId}/seats`),
-    ]);
+  const attUrl = `/api/volunteer/events/${eventId}/attendees`;
+  const seatUrl = `/api/events/${eventId}/seats`;
+  const applyData = (a, s) => {
+    if (!a || !s) return;
     attendees = a.attendees.sort((x, y) => seatCompare(x.seatId, y.seatId));
     seatState = s;
     renderStats();
     if (activeTab === 'people') renderPeople();
     if (activeTab === 'seats') renderSeats();
-  } catch (e) { toast(e.message, 'err'); }
+  };
+  const cA = readSwr(attUrl);
+  const cS = readSwr(seatUrl);
+  if (cA && cS) applyData(cA, cS);
+  try {
+    const [a, s] = await Promise.all([API.get(attUrl), API.get(seatUrl)]);
+    applyData(a, s);
+  } catch (e) {
+    if (!cA || !cS) toast(e.message, 'err');
+  }
 }
 
 function renderStats() {

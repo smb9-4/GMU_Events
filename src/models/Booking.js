@@ -17,5 +17,6 @@ const bookingSchema = new mongoose.Schema(
 // These unique indexes make double-booking impossible even if two people tap at the same moment.
 bookingSchema.index({ event: 1, seatId: 1 }, { unique: true });
 bookingSchema.index({ event: 1, user: 1 }, { unique: true });
+bookingSchema.index({ user: 1, createdAt: -1 });
 
 module.exports = mongoose.model('Booking', bookingSchema);

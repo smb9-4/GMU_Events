@@ -56,16 +56,28 @@ const settingsSchema = new mongoose.Schema(
 
 const Settings = mongoose.model('Settings', settingsSchema);
 
+let settingsCache = null;
+
+function formatSettings(doc) {
+  return {
+    globalLockedSeats: Array.isArray(doc?.globalLockedSeats) ? doc.globalLockedSeats : [],
+    loginSlides: Array.isArray(doc?.loginSlides) && doc.loginSlides.length ? doc.loginSlides : DEFAULT_LOGIN_SLIDES,
+    hasCustomSlides: Array.isArray(doc?.loginSlides) && doc.loginSlides.length > 0,
+  };
+}
+
 async function getSettings() {
+  if (settingsCache) return settingsCache;
   let doc = await Settings.findOne({ key: 'global' }).lean();
   if (!doc) {
     doc = (await Settings.create({ key: 'global', globalLockedSeats: [], loginSlides: [] })).toObject();
   }
-  return {
-    globalLockedSeats: Array.isArray(doc.globalLockedSeats) ? doc.globalLockedSeats : [],
-    loginSlides: Array.isArray(doc.loginSlides) && doc.loginSlides.length ? doc.loginSlides : DEFAULT_LOGIN_SLIDES,
-    hasCustomSlides: Array.isArray(doc.loginSlides) && doc.loginSlides.length > 0,
-  };
+  settingsCache = formatSettings(doc);
+  return settingsCache;
 }
 
-module.exports = { Settings, getSettings, DEFAULT_LOGIN_SLIDES };
+function invalidateSettingsCache(doc) {
+  settingsCache = doc ? formatSettings(doc) : null;
+}
+
+module.exports = { Settings, getSettings, invalidateSettingsCache, DEFAULT_LOGIN_SLIDES };

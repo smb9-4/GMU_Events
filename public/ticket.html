@@ -38,7 +38,7 @@
     </div>
   </main>
 
-  <script src="/js/common.js?v=2"></script>
+  <script src="/js/common.js?v=3"></script>
   <script>
     (async () => {
       const user = await requireUser();
@@ -46,75 +46,86 @@
       const params = new URLSearchParams(location.search);
       const id = params.get('id');
 
-      let b;
-      try {
-        ({ booking: b } = await API.get(`/api/bookings/${id}`));
-      } catch (e) {
-        document.getElementById('ticket').innerHTML = `${chair('booked')}<b>${esc(e.message)}</b>`;
-        return;
-      }
-      if (params.get('new')) {
-        document.getElementById('newBanner').classList.remove('hidden');
-        setTimeout(confetti, 250);
-        history.replaceState(null, '', `/ticket.html?id=${b.id}`);
-      }
+      const url = `/api/bookings/${id}`;
+      let celebrated = false;
+      const paint = (b) => {
+        if (!b) return;
+        if (params.get('new') && !celebrated) {
+          celebrated = true;
+          document.getElementById('newBanner').classList.remove('hidden');
+          setTimeout(confetti, 250);
+          history.replaceState(null, '', `/ticket.html?id=${b.id}`);
+        }
 
-      const t = document.getElementById('ticket');
-      t.className = '';
-      t.innerHTML = `
-        <article class="ticket">
-          <div class="t-head">
-            <img src="/img/logo.jpg" alt="GM University">
-            <h2>${esc(b.event.title)}</h2>
-            <p>${fmtDay(b.event.startsAt)}, ${fmtClock(b.event.startsAt)}</p>
-            <p>${esc(b.event.venue)}</p>
-          </div>
-          ${b.scannedAt ? `<div class="t-status">Checked in at ${fmtClock(b.scannedAt)}</div>` : ''}
-          <div class="t-seat">
-            ${chair('booked')}
-            <div><div class="k">Your seat</div><div class="v">${esc(b.seatId)}</div></div>
-            <div style="text-align:right"><div class="k">Row</div><div class="v" style="font-size:32px">${esc(b.row)}</div></div>
-          </div>
-          <div class="t-info">
-            <div class="full"><span>Name</span><b>${esc(b.user.name)}</b></div>
-            <div><span>Department</span><b>${esc(b.user.dept || '—')}</b></div>
-            <div><span>Semester</span><b>${esc(b.user.sem || '—')}</b></div>
-            <div><span>Phone</span><b>${esc(b.user.phone || '—')}</b></div>
-            <div><span>College</span><b>${esc(b.user.college || '—')}</b></div>
-          </div>
-          <div class="t-tear"></div>
-          <div class="t-qr">
-            <img src="${b.qr}" alt="QR code for seat ${esc(b.seatId)}">
-            <span class="code">${esc(b.code.toUpperCase().match(/.{1,6}/g).join(' '))}</span>
-            <p>Show this at the entrance. It works for one entry.</p>
-          </div>
-        </article>`;
-      const pdfBtn = document.getElementById('pdfBtn');
-      const pdfPath = `/api/bookings/${b.id}/ticket.pdf`;
-      if (API_BASE) {
-        pdfBtn.href = '#';
-        pdfBtn.onclick = async (e) => {
-          e.preventDefault();
-          pdfBtn.textContent = 'Downloading…';
-          try {
-            const headers = {};
-            const t = getToken();
-            if (t) headers.Authorization = `Bearer ${t}`;
-            const res = await fetch(apiUrl(pdfPath), { headers });
-            if (!res.ok) throw new Error('Could not download ticket PDF.');
-            downloadBlob(`GMU-ticket-${b.seatId}.pdf`, await res.blob());
-          } catch (ex) {
-            toast(ex.message, 'err');
-          } finally {
-            pdfBtn.textContent = 'Download PDF';
-          }
-        };
-      } else {
-        pdfBtn.href = pdfPath;
+        const t = document.getElementById('ticket');
+        t.className = '';
+        t.innerHTML = `
+          <article class="ticket">
+            <div class="t-head">
+              <img src="/img/logo.jpg" alt="GM University">
+              <h2>${esc(b.event.title)}</h2>
+              <p>${fmtDay(b.event.startsAt)}, ${fmtClock(b.event.startsAt)}</p>
+              <p>${esc(b.event.venue)}</p>
+            </div>
+            ${b.scannedAt ? `<div class="t-status">Checked in at ${fmtClock(b.scannedAt)}</div>` : ''}
+            <div class="t-seat">
+              ${chair('booked')}
+              <div><div class="k">Your seat</div><div class="v">${esc(b.seatId)}</div></div>
+              <div style="text-align:right"><div class="k">Row</div><div class="v" style="font-size:32px">${esc(b.row)}</div></div>
+            </div>
+            <div class="t-info">
+              <div class="full"><span>Name</span><b>${esc(b.user.name)}</b></div>
+              <div><span>Department</span><b>${esc(b.user.dept || '—')}</b></div>
+              <div><span>Semester</span><b>${esc(b.user.sem || '—')}</b></div>
+              <div><span>Phone</span><b>${esc(b.user.phone || '—')}</b></div>
+              <div><span>College</span><b>${esc(b.user.college || '—')}</b></div>
+            </div>
+            <div class="t-tear"></div>
+            <div class="t-qr">
+              <img src="${b.qr}" alt="QR code for seat ${esc(b.seatId)}">
+              <span class="code">${esc(b.code.toUpperCase().match(/.{1,6}/g).join(' '))}</span>
+              <p>Show this at the entrance. It works for one entry.</p>
+            </div>
+          </article>`;
+        const pdfBtn = document.getElementById('pdfBtn');
+        const pdfPath = `/api/bookings/${b.id}/ticket.pdf`;
+        if (API_BASE) {
+          pdfBtn.href = '#';
+          pdfBtn.onclick = async (e) => {
+            e.preventDefault();
+            pdfBtn.textContent = 'Downloading…';
+            try {
+              const headers = {};
+              const tkn = getToken();
+              if (tkn) headers.Authorization = `Bearer ${tkn}`;
+              const res = await fetch(apiUrl(pdfPath), { headers });
+              if (!res.ok) throw new Error('Could not download ticket PDF.');
+              downloadBlob(`GMU-ticket-${b.seatId}.pdf`, await res.blob());
+            } catch (ex) {
+              toast(ex.message, 'err');
+            } finally {
+              pdfBtn.textContent = 'Download PDF';
+            }
+          };
+        } else {
+          pdfBtn.href = pdfPath;
+        }
+        document.getElementById('calBtn').onclick = () => downloadICS({ ...b.event, seatId: b.seatId });
+        document.getElementById('viewSeatBtn').href = `/event.html?id=${b.event.id}`;
+        document.getElementById('actions').classList.remove('hidden');
+      };
+
+      const cached = readSwr(url);
+      if (cached?.booking) paint(cached.booking);
+
+      try {
+        const { booking: b } = await API.get(url);
+        paint(b);
+      } catch (e) {
+        if (!cached?.booking) {
+          document.getElementById('ticket').innerHTML = `${chair('booked')}<b>${esc(e.message)}</b>`;
+        }
       }
-      document.getElementById('calBtn').onclick = () => downloadICS({ ...b.event, seatId: b.seatId });
-      document.getElementById('viewSeatBtn').href = `/event.html?id=${b.event.id}`;
-      document.getElementById('actions').classList.remove('hidden');
     })();
   </script>
 </body>

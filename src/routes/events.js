@@ -103,7 +103,10 @@ function bookingPayload(b) {
 router.get('/', auth(), async (req, res) => {
   const filter = req.user.role === 'admin' ? {} : { published: true };
   const [events, { globalLockedSeats }] = await Promise.all([
-    Event.find(filter).sort({ startsAt: 1 }).lean(),
+    Event.find(filter)
+      .select('title tagline category venue startsAt description participation hasPoster published bookingOpen sequentialRows lockedSeats updatedAt')
+      .sort({ startsAt: 1 })
+      .lean(),
     getSettings(),
   ]);
   const ids = events.map((e) => e._id);

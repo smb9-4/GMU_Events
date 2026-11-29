@@ -30,7 +30,7 @@
 
   <div class="evd-mobile-bar hidden" id="mobileBar"></div>
 
-  <script src="/js/common.js?v=2"></script>
+  <script src="/js/common.js?v=3"></script>
   <script>
     const eventId = new URLSearchParams(location.search).get('id');
     const AUDIENCE_LABELS = {
@@ -46,17 +46,20 @@
       if (!user) return;
       if (!eventId) return location.replace('/student.html');
 
-      let state;
-      try {
-        state = await API.get(`/api/events/${eventId}/seats`);
-      } catch (e) {
-        document.getElementById('content').innerHTML = `
-          ${chair('booked')}<b>${esc(e.message)}</b>
-          <a class="btn" style="margin-top:14px" href="/student.html">Back to events</a>`;
-        return;
-      }
+      const url = `/api/events/${eventId}/seats`;
+      const cached = readSwr(url);
+      if (cached) renderPage(cached, user);
 
-      renderPage(state, user);
+      try {
+        const state = await API.get(url);
+        renderPage(state, user);
+      } catch (e) {
+        if (!cached) {
+          document.getElementById('content').innerHTML = `
+            ${chair('booked')}<b>${esc(e.message)}</b>
+            <a class="btn" style="margin-top:14px" href="/student.html">Back to events</a>`;
+        }
+      }
     })();
 
     function renderPage(state, user) {

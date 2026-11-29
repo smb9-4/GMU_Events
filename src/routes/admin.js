@@ -4,8 +4,8 @@ const bcrypt = require('bcryptjs');
 const Event = require('../models/Event');
 const Booking = require('../models/Booking');
 const User = require('../models/User');
-const { Settings, getSettings, DEFAULT_LOGIN_SLIDES } = require('../models/Settings');
-const { auth, httpError } = require('../middleware/auth');
+const { Settings, getSettings, invalidateSettingsCache, DEFAULT_LOGIN_SLIDES } = require('../models/Settings');
+const { auth, httpError, invalidateUserCache } = require('../middleware/auth');
 const { SEAT_INDEX, seatsInRow, PUBLIC_LAYOUT } = require('../config/seatLayout');
 const { seatCounts, currentOpenRow, withGlobalLocks } = require('../utils/seats');
 
@@ -341,6 +341,7 @@ router.delete('/students/:id', async (req, res) => {
   if (!mongoose.isValidObjectId(req.params.id)) throw httpError(404, 'Student not found.');
   const r = await User.deleteOne({ _id: req.params.id, role: 'student' });
   if (!r.deletedCount) throw httpError(404, 'Student not found.');
+  invalidateUserCache(req.params.id);
   await Booking.deleteMany({ user: req.params.id });
   res.json({ ok: true });
 });
@@ -379,6 +380,7 @@ router.delete('/staff/:id', async (req, res) => {
   if (!mongoose.isValidObjectId(req.params.id)) throw httpError(404, 'Account not found.');
   const r = await User.deleteOne({ _id: req.params.id, role: { $in: ['volunteer', 'admin'] } });
   if (!r.deletedCount) throw httpError(404, 'Account not found.');
+  invalidateUserCache(req.params.id);
   res.json({ ok: true });
 });
 
@@ -406,6 +408,7 @@ router.post('/settings/seats', async (req, res) => {
       { $set: { globalLockedSeats: [] } },
       { new: true }
     ).lean();
+    invalidateSettingsCache(updated);
     return res.json({ ok: true, globalLockedSeats: updated.globalLockedSeats });
   }
 
@@ -421,6 +424,7 @@ router.post('/settings/seats', async (req, res) => {
     ? { $addToSet: { globalLockedSeats: { $each: seatIds } } }
     : { $pullAll: { globalLockedSeats: seatIds } };
   const updated = await Settings.findOneAndUpdate({ key: 'global' }, op, { new: true }).lean();
+  invalidateSettingsCache(updated);
   res.json({ ok: true, changed: seatIds.length, globalLockedSeats: updated.globalLockedSeats });
 });
 
@@ -429,7 +433,12 @@ router.put('/settings/slides', async (req, res) => {
   await getSettings();
 
   if (b.reset) {
-    await Settings.updateOne({ key: 'global' }, { $set: { loginSlides: [] } });
+    const updated = await Settings.findOneAndUpdate(
+      { key: 'global' },
+      { $set: { loginSlides: [] } },
+      { new: true }
+    ).lean();
+    invalidateSettingsCache(updated);
     return res.json({ ok: true, loginSlides: DEFAULT_LOGIN_SLIDES, hasCustomSlides: false });
   }
 
@@ -468,6 +477,7 @@ router.put('/settings/slides', async (req, res) => {
     { $set: { loginSlides: cleaned } },
     { new: true }
   ).lean();
+  invalidateSettingsCache(updated);
   res.json({ ok: true, loginSlides: updated.loginSlides, hasCustomSlides: true });
 });
 
