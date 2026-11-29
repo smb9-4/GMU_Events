@@ -521,6 +521,81 @@ function setupSharedControls() {
   };
   document.addEventListener('pointerenter', warmTarget, { capture: true, passive: true });
   document.addEventListener('touchstart', warmTarget, { capture: true, passive: true });
+
+  // Page fade-out transition on internal navigation (110ms)
+  document.addEventListener('click', (e) => {
+    if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+    const link = e.target.closest('a[href]');
+    if (!link) return;
+    const href = link.getAttribute('href');
+    if (!href || href.startsWith('#') || link.target === '_blank' || link.hasAttribute('download') || href.includes('/ticket.pdf')) return;
+    try {
+      const u = new URL(href, location.origin);
+      if (u.origin !== location.origin || (u.pathname === location.pathname && u.search === location.search)) return;
+      e.preventDefault();
+      document.body.classList.add('page-leaving');
+      setTimeout(() => { location.href = href; }, 110);
+    } catch { /* ignore */ }
+  });
+
+  window.addEventListener('pageshow', () => {
+    document.body.classList.remove('page-leaving');
+  });
+
+  // Scroll progress bar, topbar elevation, subtle hero backdrop parallax, and interactive scroll-reveal
+  if (!document.querySelector('.scroll-progress-bar')) {
+    const bar = document.createElement('div');
+    bar.className = 'scroll-progress-bar';
+    document.body.appendChild(bar);
+
+    let scrollTick = false;
+    const updateScrollFx = () => {
+      scrollTick = false;
+      const y = window.scrollY || 0;
+      const max = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+      bar.style.width = `${Math.min(100, (y / max) * 100).toFixed(2)}%`;
+      if (topbar) topbar.classList.toggle('scrolled', y > 12);
+      document.querySelectorAll('.stage-hero .backdrop, .evd-hero .backdrop').forEach((bg) => {
+        bg.style.transform = `translate3d(0, ${Math.min(28, y * 0.12).toFixed(1)}px, 0)`;
+      });
+    };
+    window.addEventListener('scroll', () => {
+      if (!scrollTick) {
+        scrollTick = true;
+        requestAnimationFrame(updateScrollFx);
+      }
+    }, { passive: true });
+    updateScrollFx();
+  }
+
+  if ('IntersectionObserver' in window) {
+    const REVEAL_SEL = '.evd-section, .evd-hl-card, .evd-speaker-card, .timeline-node, .bill, .kpi, .panel, .stub, .review-section, .evd-booking-card';
+    const io = new IntersectionObserver((entries) => {
+      entries.forEach((entry) => {
+        if (entry.isIntersecting) {
+          entry.target.classList.add('in-view');
+        } else if (entry.boundingClientRect.top > window.innerHeight * 0.96) {
+          entry.target.classList.remove('in-view');
+        }
+      });
+    }, { threshold: 0.06, rootMargin: '0px 0px -24px 0px' });
+
+    const scanReveals = () => {
+      document.querySelectorAll(REVEAL_SEL).forEach((el) => {
+        if (el.dataset.revealBound || el.closest('.modal') || el.closest('#view-create')) return;
+        el.dataset.revealBound = '1';
+        el.classList.add('scroll-reveal');
+        const rect = el.getBoundingClientRect();
+        if (rect.top < window.innerHeight * 0.95) {
+          el.classList.add('in-view');
+        }
+        io.observe(el);
+      });
+    };
+    scanReveals();
+    const mo = new MutationObserver(() => requestAnimationFrame(scanReveals));
+    mo.observe(document.body, { childList: true, subtree: true });
+  }
 }
 
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', setupSharedControls);
