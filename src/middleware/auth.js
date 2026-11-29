@@ -47,6 +47,7 @@ async function currentUser(req) {
       phone: u.phone,
       dept: u.dept,
       sem: u.sem,
+      section: u.section,
       college: u.college,
       role: u.role,
       createdAt: u.createdAt,

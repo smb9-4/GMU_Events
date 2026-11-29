@@ -20,16 +20,16 @@ router.post('/signup', async (req, res) => {
   const phone = cleanPhone(b.phone);
   const dept = String(b.dept || '').trim();
   const sem = Number(b.sem);
+  const section = String(b.section || '').trim().toUpperCase();
   const college = String(b.college || '').trim();
-  const password = String(b.password || '');
 
   if (name.length < 2) throw httpError(400, 'Please enter your full name.');
   if (!/^[6-9]\d{9}$/.test(phone)) throw httpError(400, 'Please enter a valid 10-digit mobile number.');
   if (!EMAIL_RE.test(email)) throw httpError(400, 'Please enter a valid email address.');
   if (!dept) throw httpError(400, 'Please enter your department.');
   if (!Number.isInteger(sem) || sem < 1 || sem > 8) throw httpError(400, 'Please choose a semester from 1 to 8.');
+  if (!/^[A-J]$/.test(section)) throw httpError(400, 'Please select your section (A to J).');
   if (!college) throw httpError(400, 'Please enter your college.');
-  if (password.length < 6) throw httpError(400, 'Password must be at least 6 characters.');
 
   const existing = await User.findOne({ $or: [{ email }, { phone }] }).lean();
   if (existing) {
@@ -39,8 +39,7 @@ router.post('/signup', async (req, res) => {
   let user;
   try {
     user = await User.create({
-      name, email, phone, dept, sem, college,
-      passwordHash: await bcrypt.hash(password, 10),
+      name, email, phone, dept, sem, section, college,
       role: 'student',
       lastLoginAt: new Date(),
     });
@@ -67,7 +66,7 @@ router.post('/login', async (req, res) => {
     if (!id || !password) throw httpError(400, 'Enter your email/phone and password.');
     const query = id.includes('@') ? { email: id.toLowerCase() } : { phone: cleanPhone(id) };
     user = await User.findOne(query);
-    if (!user || !(await bcrypt.compare(password, user.passwordHash))) {
+    if (!user || !user.passwordHash || !(await bcrypt.compare(password, user.passwordHash))) {
       throw httpError(401, 'Incorrect email/phone or password.');
     }
     if (mode === 'staff' && user.role === 'student') {

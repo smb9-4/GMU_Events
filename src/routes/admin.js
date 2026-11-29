@@ -329,7 +329,7 @@ router.get('/students', async (req, res) => {
     students: students.map((u) => {
       const b = bookingByUser.get(String(u._id));
       return {
-        id: u._id, name: u.name, email: u.email, phone: u.phone, dept: u.dept, sem: u.sem, college: u.college,
+        id: u._id, name: u.name, email: u.email, phone: u.phone, dept: u.dept, sem: u.sem, section: u.section || '', college: u.college,
         createdAt: u.createdAt, lastLoginAt: u.lastLoginAt,
         booking: b ? { id: b._id, seatId: b.seatId, scannedAt: b.scannedAt } : null,
       };

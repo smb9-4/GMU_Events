@@ -576,8 +576,8 @@ function bindStudents() {
   $('stSearch').addEventListener('input', debounce(renderStudents, 150));
   $('stFilter').addEventListener('change', renderStudents);
   $('stExport').onclick = () => {
-    const rows = [['Name', 'Phone', 'Email', 'Dept', 'Sem', 'College', 'Signed up', 'Last login', 'Seat', 'Checked in']];
-    filteredStudents().forEach((s) => rows.push([s.name, s.phone, s.email, s.dept, s.sem, s.college, fmtDate(s.createdAt), fmtDate(s.lastLoginAt), s.booking?.seatId || '', s.booking?.scannedAt ? fmtDate(s.booking.scannedAt) : '']));
+    const rows = [['Name', 'Phone', 'Email', 'Dept', 'Sem', 'Section', 'College', 'Signed up', 'Last login', 'Seat', 'Checked in']];
+    filteredStudents().forEach((s) => rows.push([s.name, s.phone, s.email, s.dept, s.sem, s.section || '', s.college, fmtDate(s.createdAt), fmtDate(s.lastLoginAt), s.booking?.seatId || '', s.booking?.scannedAt ? fmtDate(s.booking.scannedAt) : '']));
     downloadCSV('students.csv', rows);
   };
 }
@@ -624,7 +624,7 @@ function renderStudents() {
     <td data-label="Phone">${esc(s.phone || '—')}</td>
     <td data-label="Email" style="word-break:break-all">${esc(s.email)}</td>
     <td data-label="Dept">${esc(s.dept || '—')}</td>
-    <td data-label="Sem">${esc(s.sem || '—')}</td>
+    <td data-label="Sem">${esc(s.sem || '—')}${s.section ? ` (${esc(s.section)})` : ''}</td>
     <td data-label="College">${esc(s.college || '—')}</td>
     <td data-label="Signed up">${fmtDate(s.createdAt)}</td>
     <td data-label="Last login">${s.lastLoginAt ? timeAgo(s.lastLoginAt) : '—'}</td>

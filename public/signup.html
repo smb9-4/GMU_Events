@@ -85,19 +85,26 @@
               </select>
             </div>
           </div>
-          <div class="field">
-            <label for="college">College</label>
-            <input class="input" id="college" name="college" required>
-          </div>
           <div class="row2">
             <div class="field">
-              <label for="password">Password</label>
-              <input class="input" id="password" name="password" type="password" minlength="6"
-                autocomplete="new-password" placeholder="6+ characters" required>
+              <label for="section">Section</label>
+              <select class="input" id="section" name="section" required>
+                <option value="">Select</option>
+                <option value="A">A</option>
+                <option value="B">B</option>
+                <option value="C">C</option>
+                <option value="D">D</option>
+                <option value="E">E</option>
+                <option value="F">F</option>
+                <option value="G">G</option>
+                <option value="H">H</option>
+                <option value="I">I</option>
+                <option value="J">J</option>
+              </select>
             </div>
             <div class="field">
-              <label for="password2">Confirm password</label>
-              <input class="input" id="password2" name="password2" type="password" autocomplete="new-password" required>
+              <label for="college">College</label>
+              <input class="input" id="college" name="college" required>
             </div>
           </div>
           <button class="btn btn-spot block lg" type="submit" id="goBtn">Create account</button>
@@ -119,13 +126,12 @@
       const btn = document.getElementById('goBtn');
       const show = (m) => { err.textContent = m; err.classList.remove('hidden'); err.scrollIntoView({ behavior: 'smooth', block: 'center' }); };
       err.classList.add('hidden');
-      if (f.password.value !== f.password2.value) return show('The two passwords don’t match. Type the same password in both boxes.');
 
       btn.disabled = true; btn.textContent = 'Creating account…';
       try {
         await API.post('/api/auth/signup', {
           name: f.name.value, phone: f.phone.value, email: f.email.value,
-          dept: f.dept.value, sem: f.sem.value, college: f.college.value, password: f.password.value,
+          dept: f.dept.value, sem: f.sem.value, section: f.section.value, college: f.college.value,
         });
         location.replace('/student.html');
       } catch (ex) {

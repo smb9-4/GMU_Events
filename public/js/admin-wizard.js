@@ -40,8 +40,6 @@ const WIZARD_SEMS = ['1', '2', '3', '4', '5', '6', '7', '8'];
 
 const AUDIENCE_LABELS = {
   all: 'All students',
-  departments: 'Specific departments',
-  semesters: 'Specific semesters / years',
   faculty_students: 'Faculty and students',
   custom: 'Custom eligibility',
 };
@@ -777,10 +775,14 @@ function openCreateWizard(host, onCreated, onCancel, existingEvent = null) {
           </label>
         </div>
         <div class="chip-grid" style="${p.allDepartments ? 'opacity:.45;pointer-events:none' : ''}">
-          ${WIZARD_DEPTS.map((dept) => {
+          ${[...new Set([...WIZARD_DEPTS, ...p.departments])].map((dept) => {
             const sel = p.departments.includes(dept);
             return `<button type="button" class="chip-btn ${sel ? 'selected' : ''}" data-dept="${esc(dept)}">${esc(dept)}</button>`;
           }).join('')}
+        </div>
+        <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">
+          <input class="input" id="wCustomDeptInp" placeholder="Add a custom branch / department (e.g. Robotics)" style="flex:1;min-width:220px">
+          <button type="button" class="btn sm btn-spot" id="wAddDeptBtn">+ Add Department</button>
         </div>
       </div>
 
@@ -845,6 +847,22 @@ function openCreateWizard(host, onCreated, onCancel, existingEvent = null) {
         saveWizardDraft(state);
         render();
       };
+    });
+
+    const addCustomDept = () => {
+      const inp = host.querySelector('#wCustomDeptInp');
+      const val = String(inp?.value || '').trim();
+      if (!val) return inp?.focus();
+      p.allDepartments = false;
+      if (!p.departments.some((x) => x.toLowerCase() === val.toLowerCase())) {
+        p.departments.push(val);
+      }
+      saveWizardDraft(state);
+      render();
+    };
+    host.querySelector('#wAddDeptBtn').onclick = addCustomDept;
+    host.querySelector('#wCustomDeptInp').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); addCustomDept(); }
     });
 
     host.querySelectorAll('[data-sem]').forEach((btn) => {
