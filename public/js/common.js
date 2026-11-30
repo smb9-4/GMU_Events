@@ -1,6 +1,6 @@
 /* Shared helpers used by every page */
 
-const API_BASE = /(web\.app|firebaseapp\.com)$/i.test(location.hostname)
+const API_BASE = /(web\.app|firebaseapp\.com|gmubookings\.online)$/i.test(location.hostname)
   ? 'https://gmu-events.onrender.com'
   : '';
 const TOKEN_KEY = 'gmu_auth_token';
