@@ -1,5 +1,3 @@
-const fs = require('fs');
-const path = require('path');
 const nodemailer = require('nodemailer');
 const Event = require('../models/Event');
 const Booking = require('../models/Booking');
@@ -14,21 +12,7 @@ const {
   renderBrandedEmailHtml,
 } = require('./reminderTemplate');
 
-const LOGO_PNG_PATH = path.join(__dirname, '..', '..', 'public', 'img', 'logo.png');
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
-
-let cachedLogoBase64 = null;
-function getLogoBase64() {
-  if (cachedLogoBase64 !== null) return cachedLogoBase64;
-  try {
-    cachedLogoBase64 = fs.existsSync(LOGO_PNG_PATH)
-      ? fs.readFileSync(LOGO_PNG_PATH).toString('base64')
-      : '';
-  } catch {
-    cachedLogoBase64 = '';
-  }
-  return cachedLogoBase64;
-}
 
 function createSmtpTransport(cfg) {
   if (!cfg.gmailAppPassword) return null;
@@ -53,7 +37,6 @@ function createSmtpTransport(cfg) {
 }
 
 async function sendViaWebhook(cfg, { to, subject, text, html }) {
-  const logoBase64 = getLogoBase64();
   const payload = {
     secret: cfg.webhookSecret || '',
     fromName: cfg.fromName,
@@ -61,11 +44,7 @@ async function sendViaWebhook(cfg, { to, subject, text, html }) {
     to,
     subject,
     text,
-    html: html.replace(/src="cid:gmu-logo"/g, 'src="https://www.gmubookings.online/img/logo.png"'),
-    htmlCid: html,
-    logoCid: 'gmu-logo',
-    logoBase64,
-    logoMimeType: 'image/png',
+    html,
   };
   const res = await fetch(cfg.webhookUrl, {
     method: 'POST',
@@ -94,10 +73,6 @@ async function deliverOne({ cfg, transporter, to, subject, text, html }) {
     throw new Error('Email sender is not configured yet. Add your Gmail App Password (or Webhook URL) in Reminder Email settings.');
   }
 
-  const attachments = fs.existsSync(LOGO_PNG_PATH)
-    ? [{ filename: 'logo.png', path: LOGO_PNG_PATH, cid: 'gmu-logo' }]
-    : [];
-
   await transporter.sendMail({
     from: `"${cfg.fromName}" <${cfg.fromEmail}>`,
     replyTo: cfg.fromEmail,
@@ -105,7 +80,6 @@ async function deliverOne({ cfg, transporter, to, subject, text, html }) {
     subject,
     text,
     html,
-    attachments,
   });
 }
 
@@ -180,7 +154,6 @@ async function sendReminderBatch({
     const html = renderBrandedEmailHtml({
       subject,
       renderedBody,
-      logoSrc: 'cid:gmu-logo',
       fromEmail: cfg.fromEmail,
     });
 

@@ -163,7 +163,7 @@ function bodyToHtmlBlocks(renderedText) {
   return out.join('');
 }
 
-function renderBrandedEmailHtml({ subject, renderedBody, logoSrc = 'cid:gmu-logo', fromEmail = DEFAULT_FROM_EMAIL }) {
+function renderBrandedEmailHtml({ subject, renderedBody, fromEmail = DEFAULT_FROM_EMAIL }) {
   const contentHtml = bodyToHtmlBlocks(renderedBody);
   return `<!doctype html>
 <html lang="en">
@@ -178,8 +178,7 @@ function renderBrandedEmailHtml({ subject, renderedBody, logoSrc = 'cid:gmu-logo
       <td align="center">
         <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;background:#ffffff;border-radius:18px;overflow:hidden;border:1px solid #e7d9cc;box-shadow:0 12px 34px rgba(34,8,13,0.10);">
           <tr>
-            <td align="center" style="background:linear-gradient(155deg,#4f131d 0%,#26070d 100%);padding:26px 24px 22px;border-bottom:4px solid #e9c46a;">
-              <img src="${escapeHtml(logoSrc)}" alt="GM University" width="76" style="display:block;width:76px;height:auto;margin:0 auto 12px;border-radius:10px;">
+            <td align="center" style="background:linear-gradient(155deg,#4f131d 0%,#26070d 100%);padding:24px 24px 20px;border-bottom:4px solid #e9c46a;">
               <div style="font-size:20px;font-weight:800;letter-spacing:0.06em;color:#e9c46a;text-transform:uppercase;">GM University Events</div>
               <div style="font-size:12px;color:#f3e6d3;margin-top:4px;letter-spacing:0.04em;">Official Event Reminder · Hallama Auditorium</div>
             </td>

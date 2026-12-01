@@ -360,7 +360,7 @@
             <div>
               <h3 style="font-family:var(--display);font-size:26px;font-weight:800">Official Event Reminder Emails</h3>
               <p class="muted small">Admin-only automated &amp; manual reminder system from <b
-                  id="emSenderLabel">gmuniversityevents@gmail.com</b> with GM University <b>logo.png</b> header.</p>
+                  id="emSenderLabel">gmuniversityevents@gmail.com</b>.</p>
             </div>
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
               <span class="pill" id="emTransportPill">Checking sender…</span>
@@ -402,10 +402,7 @@
               <p class="muted small" style="margin:8px 0">Render Free Tier blocks SMTP ports 465/587. On <b>script.google.com</b> (signed in as <b>gmuniversityevents@gmail.com</b>), create a project, paste this code, deploy as <b>Web app (Execute as: Me, Who has access: Anyone)</b>, and paste the <code>/exec</code> URL above:</p>
               <pre id="emAppsScriptCode" style="white-space:pre-wrap;font-size:11.5px;background:rgba(0,0,0,.35);padding:10px;border-radius:10px;overflow-x:auto;color:#f3e6d3">function doPost(e) {
   var d = JSON.parse(e.postData.contents);
-  var opts = { name: d.fromName || 'GMU Events Team', htmlBody: d.htmlCid || d.html };
-  if (d.logoBase64) {
-    opts.inlineImages = { 'gmu-logo': Utilities.newBlob(Utilities.base64Decode(d.logoBase64), 'image/png', 'logo.png') };
-  }
+  var opts = { name: d.fromName || 'GMU Events Team', htmlBody: d.html };
   GmailApp.sendEmail(d.to, d.subject, d.text || '', opts);
   return ContentService.createTextOutput(JSON.stringify({ ok: true })).setMimeType(ContentService.MimeType.JSON);
 }</pre>
@@ -514,7 +511,7 @@
           </div>
 
           <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:14px">
-            <span class="small muted">Includes GM University <b>logo.png</b> header &amp; personalized seat details for each
+            <span class="small muted">Includes branded GM University Events header &amp; personalized seat details for each
               student.</span>
             <div style="display:flex;gap:10px;flex-wrap:wrap">
               <button type="button" class="btn" id="emPreviewBtn">Preview Email</button>
@@ -535,7 +532,7 @@
   <script src="/js/common.js?v=6"></script>
   <script src="/js/seatmap.js?v=2"></script>
   <script src="/js/admin-wizard.js?v=3"></script>
-  <script src="/js/admin-settings.js?v=3"></script>
+  <script src="/js/admin-settings.js?v=4"></script>
   <script src="/js/admin.js?v=9"></script>
 </body>
 

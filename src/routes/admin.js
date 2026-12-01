@@ -670,7 +670,6 @@ router.post('/email/preview', async (req, res) => {
   const html = renderBrandedEmailHtml({
     subject,
     renderedBody,
-    logoSrc: '/img/logo.png',
     fromEmail: s.reminderEmail.fromEmail,
   });
   res.json({ subject, text: toPlainText(renderedBody), html });

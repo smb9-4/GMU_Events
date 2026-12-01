@@ -779,7 +779,7 @@ async function handleSendReminderEmails() {
   const evTitle = $('emEventSelect').selectedOptions[0]?.textContent || 'Selected event';
   const ok = await confirmBox(
     `Send reminder to ${estCount} ${estCount === 1 ? 'recipient' : 'recipients'}?`,
-    `<p>Event: <b>${esc(evTitle)}</b></p><p class="muted small">Emails will be sent from <b>${esc(sender)}</b> with GM University <b>logo.png</b>.</p>`,
+    `<p>Event: <b>${esc(evTitle)}</b></p><p class="muted small">Emails will be sent from <b>${esc(sender)}</b> with personalized seat details.</p>`,
     'Send Emails',
     'btn-spot'
   );
