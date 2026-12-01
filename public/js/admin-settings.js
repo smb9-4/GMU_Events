@@ -4,6 +4,11 @@ let globalSettings = null;
 let globalMap = null;
 let draftSlides = [];
 let settingsSubTab = 'seats';
+let emEvents = [];
+let emParticipants = [];
+let emSelectedIds = new Set();
+let emTargetMode = 'all';
+let emLastFocusedField = null;
 
 function bindGlobalSettings() {
   const tabs = $('settingsTabs');
@@ -16,6 +21,8 @@ function bindGlobalSettings() {
   $('gLockRowBtn').onclick = () => globalRowAction(true);
   $('gUnlockRowBtn').onclick = () => globalRowAction(false);
   $('gClearAllBtn').onclick = clearAllGlobalSeats;
+
+  bindReminderEmailControls();
 
   $('addSlideBtn').onclick = () => {
     readSlideInputs();
@@ -60,7 +67,12 @@ function bindGlobalSettings() {
 
 async function loadSettings() {
   try {
-    globalSettings = await API.get('/api/admin/settings');
+    const [settingsRes, eventsRes] = await Promise.all([
+      API.get('/api/admin/settings'),
+      API.get('/api/events'),
+    ]);
+    globalSettings = settingsRes;
+    emEvents = eventsRes?.events || [];
     draftSlides = (globalSettings.loginSlides || []).map((s) => ({ ...s }));
 
     $('gRowSelect').innerHTML = globalSettings.layout.rows
@@ -79,6 +91,7 @@ async function loadSettings() {
 
     renderGlobalSeats();
     renderSlidesEditor();
+    await renderEmailSettingsSection();
     showSettingsTab(settingsSubTab);
   } catch (e) {
     toast(e.message, 'err');
@@ -88,7 +101,7 @@ async function loadSettings() {
 function showSettingsTab(tab) {
   settingsSubTab = tab;
   document.querySelectorAll('#settingsTabs .tab').forEach((t) => t.classList.toggle('active', t.dataset.stab === tab));
-  ['seats', 'ui'].forEach((x) => $('stab-' + x).classList.toggle('hidden', x !== tab));
+  ['seats', 'ui', 'email'].forEach((x) => $('stab-' + x).classList.toggle('hidden', x !== tab));
   if (tab === 'seats' && globalMap) {
     requestAnimationFrame(() => { if (!globalMap.userMoved) globalMap.fit(); });
   }
@@ -367,4 +380,461 @@ function openSlidesPreviewModal() {
 
   renderSlide();
   document.body.appendChild(back);
+}
+
+/* ---------------- Reminder Emails ---------------- */
+function bindReminderEmailControls() {
+  if (!$('stab-email')) return;
+
+  ['emSubject', 'emBody'].forEach((id) => {
+    const el = $(id);
+    if (el) el.addEventListener('focus', () => { emLastFocusedField = el; });
+  });
+
+  $('emToggleConnBtn').onclick = () => {
+    $('emConnPanel').classList.toggle('hidden');
+  };
+
+  if ($('emCopyScriptBtn')) {
+    $('emCopyScriptBtn').onclick = async () => {
+      try {
+        await navigator.clipboard.writeText($('emAppsScriptCode').textContent);
+        toast('Apps Script copied to clipboard', 'ok');
+      } catch {
+        toast('Select and copy the code manually', 'err');
+      }
+    };
+  }
+
+  $('emSaveConnBtn').onclick = async () => {
+    const btn = $('emSaveConnBtn');
+    btn.disabled = true;
+    try {
+      const payload = {
+        fromName: $('emFromName').value.trim(),
+        fromEmail: $('emFromEmail').value.trim(),
+        webhookUrl: $('emWebhookUrl').value.trim(),
+      };
+      const pass = $('emAppPass').value.trim();
+      if (pass) payload.gmailAppPassword = pass;
+      const r = await API.put('/api/admin/settings/email', payload);
+      globalSettings.reminderEmail = r.reminderEmail;
+      $('emAppPass').value = '';
+      paintSenderConfig();
+      toast('Sender connection saved', 'ok');
+    } catch (e) {
+      toast(e.message, 'err');
+    } finally {
+      btn.disabled = false;
+    }
+  };
+
+  $('emClearPassBtn').onclick = async () => {
+    try {
+      const r = await API.put('/api/admin/settings/email', { clearAppPassword: true, clearWebhook: true });
+      globalSettings.reminderEmail = r.reminderEmail;
+      $('emAppPass').value = '';
+      $('emWebhookUrl').value = '';
+      paintSenderConfig();
+      toast('Saved credentials cleared', 'ok');
+    } catch (e) {
+      toast(e.message, 'err');
+    }
+  };
+
+  $('emSendTestBtn').onclick = async () => {
+    const eventId = $('emEventSelect').value;
+    const testEmail = $('emTestAddr').value.trim();
+    if (!eventId) return toast('Please create or select an event first.', 'err');
+    if (!testEmail) return toast('Enter a test email address first.', 'err');
+    const btn = $('emSendTestBtn');
+    btn.disabled = true;
+    btn.textContent = 'Sending…';
+    try {
+      await API.post('/api/admin/email/send', {
+        eventId,
+        testEmail,
+        subject: $('emSubject').value,
+        bodyTemplate: $('emBody').value,
+      });
+      toast(`Test email sent to ${testEmail}`, 'ok');
+      await refreshEmailLogsOnly();
+    } catch (e) {
+      toast(e.message, 'err');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Send Test Email';
+    }
+  };
+
+  $('emEventSelect').onchange = () => loadReminderRecipients($('emEventSelect').value);
+  $('emRefreshRecipBtn').onclick = () => loadReminderRecipients($('emEventSelect').value);
+
+  $('emSaveAutoBtn').onclick = async () => {
+    const eventId = $('emEventSelect').value;
+    if (!eventId) return toast('Select an event first.', 'err');
+    const enabled = $('emAutoEnabled').checked;
+    const hoursBefore = Number($('emAutoHours').value);
+    const btn = $('emSaveAutoBtn');
+    btn.disabled = true;
+    try {
+      const r = await API.put(`/api/admin/events/${eventId}/auto-reminder`, { enabled, hoursBefore });
+      paintAutoReminder(r.autoReminder);
+      toast(enabled ? `Auto-reminder set for ${r.autoReminder.hoursBefore}h before start` : 'Auto-reminder turned OFF', 'ok');
+    } catch (e) {
+      toast(e.message, 'err');
+    } finally {
+      btn.disabled = false;
+    }
+  };
+
+  $('emModeBtns').addEventListener('click', (e) => {
+    const btn = e.target.closest('.email-mode-btn');
+    if (!btn) return;
+    emTargetMode = btn.dataset.mode;
+    document.querySelectorAll('#emModeBtns .email-mode-btn').forEach((b) => {
+      b.classList.toggle('active', b === btn);
+    });
+    $('emSpecificWrap').classList.toggle('hidden', emTargetMode !== 'selected');
+    updateRecipientCountPill();
+  });
+
+  $('emRecipSearch').addEventListener('input', renderRecipientChecklist);
+  $('emManualEmails').addEventListener('input', updateRecipientCountPill);
+
+  $('emPickAllBtn').onclick = () => {
+    emParticipants.filter((p) => p.email).forEach((p) => emSelectedIds.add(p.bookingId));
+    renderRecipientChecklist();
+    updateRecipientCountPill();
+  };
+  $('emPickUnremindedBtn').onclick = () => {
+    emSelectedIds.clear();
+    emParticipants.filter((p) => p.email && !p.reminderSentAt).forEach((p) => emSelectedIds.add(p.bookingId));
+    renderRecipientChecklist();
+    updateRecipientCountPill();
+  };
+  $('emPickNoneBtn').onclick = () => {
+    emSelectedIds.clear();
+    renderRecipientChecklist();
+    updateRecipientCountPill();
+  };
+
+  $('emSaveTplBtn').onclick = async () => {
+    const btn = $('emSaveTplBtn');
+    btn.disabled = true;
+    try {
+      const r = await API.put('/api/admin/settings/email', {
+        subject: $('emSubject').value,
+        bodyTemplate: $('emBody').value,
+      });
+      globalSettings.reminderEmail = r.reminderEmail;
+      toast('Email template saved', 'ok');
+    } catch (e) {
+      toast(e.message, 'err');
+    } finally {
+      btn.disabled = false;
+    }
+  };
+
+  $('emResetTplBtn').onclick = async () => {
+    const ok = await confirmBox(
+      'Reset reminder email template?',
+      '<p>This restores the original GM University Events reminder subject and body.</p>',
+      'Reset Default',
+      'btn-danger'
+    );
+    if (!ok) return;
+    try {
+      const r = await API.put('/api/admin/settings/email', { resetTemplate: true });
+      globalSettings.reminderEmail = r.reminderEmail;
+      $('emSubject').value = r.reminderEmail.subject;
+      $('emBody').value = r.reminderEmail.bodyTemplate;
+      toast('Template reset to default', 'ok');
+    } catch (e) {
+      toast(e.message, 'err');
+    }
+  };
+
+  $('emPreviewBtn').onclick = async () => {
+    const eventId = $('emEventSelect').value;
+    if (!eventId) return toast('Please create or select an event first.', 'err');
+    const btn = $('emPreviewBtn');
+    btn.disabled = true;
+    try {
+      const firstSelected = emSelectedIds.size ? [...emSelectedIds][0] : undefined;
+      const pv = await API.post('/api/admin/email/preview', {
+        eventId,
+        bookingId: firstSelected,
+        subject: $('emSubject').value,
+        bodyTemplate: $('emBody').value,
+      });
+      openEmailPreviewModal(pv);
+    } catch (e) {
+      toast(e.message, 'err');
+    } finally {
+      btn.disabled = false;
+    }
+  };
+
+  $('emSendBtn').onclick = handleSendReminderEmails;
+}
+
+function parseManualEmailCount(raw) {
+  const items = String(raw || '').split(/[\s,;]+/).map((s) => s.trim()).filter((s) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(s));
+  return new Set(items.map((s) => s.toLowerCase())).size;
+}
+
+function paintSenderConfig() {
+  const cfg = globalSettings?.reminderEmail || {};
+  $('emSenderLabel').textContent = cfg.fromEmail || 'gmuniversityevents@gmail.com';
+  $('emFromName').value = cfg.fromName || 'GMU Events Team';
+  $('emFromEmail').value = cfg.fromEmail || 'gmuniversityevents@gmail.com';
+  if (cfg.webhookUrl) $('emWebhookUrl').value = cfg.webhookUrl;
+
+  const pill = $('emTransportPill');
+  if (cfg.transportMode === 'webhook') {
+    pill.className = 'pill green live';
+    pill.innerHTML = '<span class="dot"></span>Ready (HTTPS Webhook)';
+  } else if (cfg.transportMode === 'gmail') {
+    pill.className = 'pill green live';
+    pill.innerHTML = '<span class="dot"></span>Ready (Gmail SMTP)';
+  } else {
+    pill.className = 'pill red';
+    pill.textContent = 'Setup Needed (No App Password)';
+  }
+
+  $('emAppPassHint').textContent = cfg.hasAppPassword ? '(Configured)' : '(Not set)';
+  $('emClearPassBtn').classList.toggle('hidden', !(cfg.hasDbAppPassword || cfg.webhookUrl));
+}
+
+async function renderEmailSettingsSection() {
+  if (!$('stab-email')) return;
+  paintSenderConfig();
+
+  const cfg = globalSettings?.reminderEmail || {};
+  const defaults = globalSettings?.reminderDefaults || {};
+  $('emSubject').value = cfg.subject || defaults.subject || '';
+  $('emBody').value = cfg.bodyTemplate || defaults.bodyTemplate || '';
+
+  const tokens = defaults.placeholders || [
+    '{{student_name}}', '{{event_name}}', '{{event_date}}',
+    '{{start_time}}', '{{venue}}', '{{seat_number}}', '{{booking_id}}',
+  ];
+  $('emTokenRow').innerHTML = tokens
+    .map((t) => `<button type="button" class="email-token-btn" data-token="${esc(t)}">${esc(t)}</button>`)
+    .join('');
+  $('emTokenRow').querySelectorAll('[data-token]').forEach((b) => {
+    b.onclick = () => {
+      const target = emLastFocusedField || $('emBody');
+      const tok = b.dataset.token;
+      const start = target.selectionStart ?? target.value.length;
+      const end = target.selectionEnd ?? target.value.length;
+      target.value = target.value.slice(0, start) + tok + target.value.slice(end);
+      target.focus();
+      target.selectionStart = target.selectionEnd = start + tok.length;
+    };
+  });
+
+  const sel = $('emEventSelect');
+  const prevId = sel.value;
+  if (!emEvents.length) {
+    sel.innerHTML = '<option value="">No events found</option>';
+    emParticipants = [];
+    renderRecipientChecklist();
+    updateRecipientCountPill();
+  } else {
+    sel.innerHTML = emEvents
+      .map((ev) => `<option value="${esc(ev.id)}">${esc(ev.title)} · ${fmtDate(ev.startsAt, true)}</option>`)
+      .join('');
+    if (prevId && emEvents.some((ev) => String(ev.id) === prevId)) sel.value = prevId;
+    await loadReminderRecipients(sel.value);
+  }
+
+  renderEmailLogs(globalSettings?.emailLogs || []);
+}
+
+async function loadReminderRecipients(eventId) {
+  if (!eventId) return;
+  try {
+    const r = await API.get(`/api/admin/events/${eventId}/reminder-recipients`);
+    emParticipants = r.participants || [];
+    emSelectedIds = new Set(emParticipants.filter((p) => p.email && !p.reminderSentAt).map((p) => p.bookingId));
+
+    const total = emParticipants.length;
+    const unreminded = emParticipants.filter((p) => !p.reminderSentAt).length;
+    $('emCntAll').textContent = total;
+    $('emCntUnreminded').textContent = unreminded;
+    $('emEventStats').textContent = `${total} ${total === 1 ? 'participant' : 'participants'} booked · ${unreminded} not reminded yet`;
+
+    paintAutoReminder(r.event?.autoReminder);
+    renderRecipientChecklist();
+    updateRecipientCountPill();
+  } catch (e) {
+    toast(e.message, 'err');
+  }
+}
+
+function paintAutoReminder(ar) {
+  const enabled = Boolean(ar?.enabled);
+  const hours = Number(ar?.hoursBefore || 24);
+  $('emAutoEnabled').checked = enabled;
+  $('emAutoHours').value = hours;
+  const pill = $('emAutoStatusPill');
+  if (enabled) {
+    pill.className = 'pill green live';
+    pill.innerHTML = `<span class="dot"></span>Auto: ${hours}h before start`;
+  } else {
+    pill.className = 'pill';
+    pill.textContent = 'Auto-reminder OFF';
+  }
+  const bits = [];
+  if (ar?.sentCount) bits.push(`${ar.sentCount} sent automatically`);
+  if (ar?.lastRunAt) bits.push(`Last run: ${fmtDate(ar.lastRunAt, true)}`);
+  $('emAutoMeta').textContent = bits.join(' · ') || 'Runs automatically in the background every minute when enabled.';
+}
+
+function renderRecipientChecklist() {
+  const host = $('emRecipList');
+  if (!host) return;
+  const q = ($('emRecipSearch')?.value || '').trim().toLowerCase();
+  const filtered = emParticipants.filter((p) => {
+    if (!q) return true;
+    return [p.name, p.email, p.seatId, p.dept].some((v) => String(v || '').toLowerCase().includes(q));
+  });
+  if (!filtered.length) {
+    host.innerHTML = `<div class="muted small" style="padding:14px">${emParticipants.length ? 'No participants match that search.' : 'No bookings for this event yet.'}</div>`;
+    return;
+  }
+  host.innerHTML = filtered.map((p) => {
+    const checked = emSelectedIds.has(p.bookingId) ? 'checked' : '';
+    const statusPill = p.reminderSentAt
+      ? `<span class="pill green" title="Sent ${fmtDate(p.reminderSentAt, true)}">Reminded</span>`
+      : '<span class="pill">Pending</span>';
+    return `
+      <label class="email-recip-row">
+        <span class="email-recip-left">
+          <input type="checkbox" data-rec-chk="${esc(p.bookingId)}" ${checked}>
+          <span class="email-recip-meta">
+            <b>${esc(p.name)} <span class="pill spot" style="padding:2px 7px;font-size:11px;margin-left:4px">${esc(p.seatId)}</span></b>
+            <small>${esc(p.email || 'No email')} · ${esc(p.dept || '-')}</small>
+          </span>
+        </span>
+        ${statusPill}
+      </label>`;
+  }).join('');
+
+  host.querySelectorAll('[data-rec-chk]').forEach((chk) => {
+    chk.onchange = () => {
+      const id = chk.dataset.recChk;
+      if (chk.checked) emSelectedIds.add(id);
+      else emSelectedIds.delete(id);
+      updateRecipientCountPill();
+    };
+  });
+}
+
+function updateRecipientCountPill() {
+  let count = 0;
+  if (emTargetMode === 'all') count = emParticipants.filter((p) => p.email).length;
+  else if (emTargetMode === 'unreminded') count = emParticipants.filter((p) => p.email && !p.reminderSentAt).length;
+  else if (emTargetMode === 'selected') count = emSelectedIds.size;
+  const manualCnt = parseManualEmailCount($('emManualEmails')?.value || '');
+  const total = count + manualCnt;
+  $('emTargetCountPill').textContent = `${total} ${total === 1 ? 'recipient' : 'recipients'} selected`;
+}
+
+function openEmailPreviewModal(pv) {
+  const back = document.createElement('div');
+  back.className = 'modal-back';
+  back.innerHTML = `
+    <div class="modal" role="dialog" aria-modal="true" style="max-width:700px;width:100%">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px">
+        <div>
+          <h3>Email Preview</h3>
+          <p class="muted small"><b>Subject:</b> ${esc(pv.subject)}</p>
+        </div>
+        <button type="button" class="btn sm btn-ghost" id="epCloseBtn">Close</button>
+      </div>
+      <iframe class="email-preview-frame" id="epFrame" title="Reminder email preview" sandbox="allow-same-origin"></iframe>
+    </div>`;
+  back.querySelector('#epFrame').srcdoc = pv.html;
+  back.querySelector('#epCloseBtn').onclick = () => back.remove();
+  back.addEventListener('click', (e) => { if (e.target === back) back.remove(); });
+  document.body.appendChild(back);
+}
+
+async function handleSendReminderEmails() {
+  const eventId = $('emEventSelect').value;
+  if (!eventId) return toast('Please create or select an event first.', 'err');
+
+  const manualEmails = $('emManualEmails').value;
+  let estCount = 0;
+  if (emTargetMode === 'all') estCount = emParticipants.filter((p) => p.email).length;
+  else if (emTargetMode === 'unreminded') estCount = emParticipants.filter((p) => p.email && !p.reminderSentAt).length;
+  else if (emTargetMode === 'selected') estCount = emSelectedIds.size;
+  estCount += parseManualEmailCount(manualEmails);
+  if (!estCount) return toast('Select at least one participant or enter a valid email.', 'err');
+
+  const sender = $('emFromEmail').value.trim() || 'gmuniversityevents@gmail.com';
+  const evTitle = $('emEventSelect').selectedOptions[0]?.textContent || 'Selected event';
+  const ok = await confirmBox(
+    `Send reminder to ${estCount} ${estCount === 1 ? 'recipient' : 'recipients'}?`,
+    `<p>Event: <b>${esc(evTitle)}</b></p><p class="muted small">Emails will be sent from <b>${esc(sender)}</b> with GM University <b>logo.png</b>.</p>`,
+    'Send Emails',
+    'btn-spot'
+  );
+  if (!ok) return;
+
+  const btn = $('emSendBtn');
+  btn.disabled = true;
+  btn.textContent = 'Sending Emails…';
+  try {
+    const r = await API.post('/api/admin/email/send', {
+      eventId,
+      targetMode: emTargetMode,
+      bookingIds: emTargetMode === 'selected' ? [...emSelectedIds] : [],
+      manualEmails,
+      subject: $('emSubject').value,
+      bodyTemplate: $('emBody').value,
+    });
+    const note = r.failedCount
+      ? `Sent ${r.sentCount}, failed ${r.failedCount} (${r.errors?.[0] || ''})`
+      : `Successfully sent ${r.sentCount} reminder ${r.sentCount === 1 ? 'email' : 'emails'}!`;
+    toast(note, r.failedCount ? 'err' : 'ok');
+    await Promise.all([loadReminderRecipients(eventId), refreshEmailLogsOnly()]);
+  } catch (e) {
+    toast(e.message, 'err');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Send Reminder Emails';
+  }
+}
+
+async function refreshEmailLogsOnly() {
+  try {
+    const s = await API.get('/api/admin/settings');
+    globalSettings = s;
+    renderEmailLogs(s.emailLogs || []);
+  } catch { /* ignore */ }
+}
+
+function renderEmailLogs(logs) {
+  const host = $('emLogsList');
+  if (!host) return;
+  if (!logs.length) {
+    host.innerHTML = '<div class="muted small">No reminder emails sent yet.</div>';
+    return;
+  }
+  host.innerHTML = logs.map((l) => `
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px solid rgba(255,238,228,.08);flex-wrap:wrap">
+      <div>
+        <b>${esc(l.eventTitle || 'Event')}</b>
+        <span class="pill ${l.mode === 'auto' ? 'teal' : l.mode === 'test' ? 'spot' : ''}" style="margin-left:6px">${esc(l.mode.toUpperCase())}</span>
+        <div class="muted small">${esc(l.subject)}</div>
+      </div>
+      <div style="text-align:right">
+        <span class="pill ${l.failedCount ? 'red' : 'green'}">${l.sentCount}/${l.recipientCount} sent</span>
+        <div class="muted small">${fmtDate(l.createdAt, true)}</div>
+      </div>
+    </div>`).join('');
 }

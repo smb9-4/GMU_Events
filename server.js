@@ -7,6 +7,7 @@ const cookieParser = require('cookie-parser');
 const bcrypt = require('bcryptjs');
 const User = require('./src/models/User');
 const Booking = require('./src/models/Booking');
+const { startReminderScheduler } = require('./src/utils/mailer');
 
 const { MONGO_URI, MONGODB_URI: MONGODB_URI_ALT, JWT_SECRET, PORT = 3000 } = process.env;
 const MONGODB_URI = MONGO_URI || MONGODB_URI_ALT;
@@ -130,7 +131,10 @@ async function ensureAdmin() {
 
 if (require.main === module) {
   ensureDatabase()
-    .then(() => app.listen(PORT, () => console.log(`  Running on http://localhost:${PORT}`)))
+    .then(() => {
+      app.listen(PORT, () => console.log(`  Running on http://localhost:${PORT}`));
+      startReminderScheduler();
+    })
     .catch((error) => {
       console.error('Failed to start:', error.message);
       process.exit(1);

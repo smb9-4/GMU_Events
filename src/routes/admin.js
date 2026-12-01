@@ -4,7 +4,21 @@ const bcrypt = require('bcryptjs');
 const Event = require('../models/Event');
 const Booking = require('../models/Booking');
 const User = require('../models/User');
+const EmailLog = require('../models/EmailLog');
 const { Settings, getSettings, invalidateSettingsCache, DEFAULT_LOGIN_SLIDES } = require('../models/Settings');
+const {
+  DEFAULT_FROM_NAME,
+  DEFAULT_FROM_EMAIL,
+  DEFAULT_REMINDER_SUBJECT,
+  DEFAULT_REMINDER_BODY,
+  PLACEHOLDERS,
+  formatBookingId,
+  buildTemplateVars,
+  renderTemplateText,
+  toPlainText,
+  renderBrandedEmailHtml,
+} = require('../utils/reminderTemplate');
+const { sendReminderBatch } = require('../utils/mailer');
 const { auth, httpError, invalidateUserCache } = require('../middleware/auth');
 const { SEAT_INDEX, seatsInRow, PUBLIC_LAYOUT } = require('../config/seatLayout');
 const { seatCounts, currentOpenRow, withGlobalLocks } = require('../utils/seats');
@@ -388,13 +402,35 @@ router.delete('/staff/:id', async (req, res) => {
 const SLIDE_PATH_RE = /^\/img\/[A-Za-z0-9_.-]+$/;
 
 router.get('/settings', async (req, res) => {
-  const s = await getSettings();
+  const [s, emailLogs] = await Promise.all([
+    getSettings(),
+    EmailLog.find({}).sort({ createdAt: -1 }).limit(15).lean(),
+  ]);
   res.json({
     layout: PUBLIC_LAYOUT,
     globalLockedSeats: s.globalLockedSeats,
     loginSlides: s.loginSlides,
     defaultSlides: DEFAULT_LOGIN_SLIDES,
     hasCustomSlides: s.hasCustomSlides,
+    reminderEmail: s.reminderEmail,
+    reminderDefaults: {
+      fromName: DEFAULT_FROM_NAME,
+      fromEmail: DEFAULT_FROM_EMAIL,
+      subject: DEFAULT_REMINDER_SUBJECT,
+      bodyTemplate: DEFAULT_REMINDER_BODY,
+      placeholders: PLACEHOLDERS,
+    },
+    emailLogs: emailLogs.map((l) => ({
+      id: l._id,
+      eventTitle: l.eventTitle,
+      mode: l.mode,
+      subject: l.subject,
+      recipientCount: l.recipientCount,
+      sentCount: l.sentCount,
+      failedCount: l.failedCount,
+      errors: l.failures || [],
+      createdAt: l.createdAt,
+    })),
   });
 });
 
@@ -479,6 +515,248 @@ router.put('/settings/slides', async (req, res) => {
   ).lean();
   invalidateSettingsCache(updated);
   res.json({ ok: true, loginSlides: updated.loginSlides, hasCustomSlides: true });
+});
+
+// ---------- Admin Reminder Email System ----------
+const EMAIL_CHECK_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+function parseManualEmails(raw) {
+  const items = Array.isArray(raw) ? raw : String(raw || '').split(/[\s,;]+/);
+  return [...new Set(items.map((e) => String(e || '').trim().toLowerCase()).filter((e) => EMAIL_CHECK_RE.test(e)))];
+}
+
+router.put('/settings/email', async (req, res) => {
+  const b = req.body || {};
+  await getSettings();
+
+  if (b.resetTemplate) {
+    const updated = await Settings.findOneAndUpdate(
+      { key: 'global' },
+      {
+        $set: {
+          'reminderEmail.fromName': DEFAULT_FROM_NAME,
+          'reminderEmail.fromEmail': DEFAULT_FROM_EMAIL,
+          'reminderEmail.subject': DEFAULT_REMINDER_SUBJECT,
+          'reminderEmail.bodyTemplate': DEFAULT_REMINDER_BODY,
+        },
+      },
+      { new: true }
+    ).lean();
+    invalidateSettingsCache(updated);
+    const s = await getSettings();
+    return res.json({ ok: true, reminderEmail: s.reminderEmail });
+  }
+
+  const update = {};
+  if (b.fromName !== undefined) update['reminderEmail.fromName'] = String(b.fromName || '').trim().slice(0, 80) || DEFAULT_FROM_NAME;
+  if (b.fromEmail !== undefined) {
+    const em = String(b.fromEmail || '').trim().toLowerCase() || DEFAULT_FROM_EMAIL;
+    if (!EMAIL_CHECK_RE.test(em)) throw httpError(400, 'Sender email must be a valid email address.');
+    update['reminderEmail.fromEmail'] = em;
+  }
+  if (b.subject !== undefined) {
+    const subj = String(b.subject || '').trim().slice(0, 200);
+    if (!subj) throw httpError(400, 'Email subject cannot be empty.');
+    update['reminderEmail.subject'] = subj;
+  }
+  if (b.bodyTemplate !== undefined) {
+    const body = String(b.bodyTemplate || '').trim().slice(0, 8000);
+    if (!body) throw httpError(400, 'Email body cannot be empty.');
+    update['reminderEmail.bodyTemplate'] = body;
+  }
+  if (b.clearAppPassword) {
+    update['reminderEmail.gmailAppPassword'] = '';
+  } else if (typeof b.gmailAppPassword === 'string' && b.gmailAppPassword.trim()) {
+    update['reminderEmail.gmailAppPassword'] = b.gmailAppPassword.replace(/\s+/g, '').slice(0, 200);
+  }
+  if (b.clearWebhook) {
+    update['reminderEmail.webhookUrl'] = '';
+    update['reminderEmail.webhookSecret'] = '';
+  } else {
+    if (typeof b.webhookUrl === 'string' && b.webhookUrl.trim()) {
+      const u = b.webhookUrl.trim().slice(0, 600);
+      if (!/^https?:\/\/.+/i.test(u)) throw httpError(400, 'Webhook URL must start with http:// or https://');
+      update['reminderEmail.webhookUrl'] = u;
+    }
+    if (typeof b.webhookSecret === 'string' && b.webhookSecret.trim()) {
+      update['reminderEmail.webhookSecret'] = b.webhookSecret.trim().slice(0, 200);
+    }
+  }
+
+  const updated = await Settings.findOneAndUpdate(
+    { key: 'global' },
+    { $set: update },
+    { new: true }
+  ).lean();
+  invalidateSettingsCache(updated);
+  const s = await getSettings();
+  res.json({ ok: true, reminderEmail: s.reminderEmail });
+});
+
+router.get('/events/:id/reminder-recipients', async (req, res) => {
+  const event = await findEvent(req.params.id);
+  const list = await Booking.find({ event: event._id })
+    .populate('user', 'name email phone dept sem college')
+    .sort({ seatId: 1, createdAt: 1 })
+    .lean();
+
+  res.json({
+    event: {
+      id: event._id,
+      title: event.title,
+      venue: event.venue,
+      startsAt: event.startsAt,
+      autoReminder: {
+        enabled: Boolean(event.autoReminder?.enabled),
+        hoursBefore: Number(event.autoReminder?.hoursBefore || 24),
+        lastRunAt: event.autoReminder?.lastRunAt || null,
+        sentCount: Number(event.autoReminder?.sentCount || 0),
+      },
+    },
+    participants: list.map((b) => ({
+      bookingId: b._id,
+      userId: b.user?._id || null,
+      name: b.user?.name || '(deleted user)',
+      email: b.user?.email || '',
+      phone: b.user?.phone || '',
+      dept: b.user?.dept || '',
+      sem: b.user?.sem || '',
+      seatId: b.seatId,
+      row: b.row,
+      bookingCode: formatBookingId(b),
+      scannedAt: b.scannedAt || null,
+      reminderSentAt: b.reminderSentAt || null,
+    })),
+  });
+});
+
+router.put('/events/:id/auto-reminder', async (req, res) => {
+  const event = await findEvent(req.params.id);
+  const enabled = Boolean(req.body?.enabled);
+  const hours = Number(req.body?.hoursBefore ?? event.autoReminder?.hoursBefore ?? 24);
+  if (Number.isNaN(hours) || hours < 0.25 || hours > 720) {
+    throw httpError(400, 'Hours before event must be between 0.25 and 720.');
+  }
+  event.autoReminder = {
+    enabled,
+    hoursBefore: Math.round(hours * 100) / 100,
+    lastRunAt: event.autoReminder?.lastRunAt || null,
+    sentCount: Number(event.autoReminder?.sentCount || 0),
+  };
+  await event.save();
+  res.json({ ok: true, autoReminder: event.autoReminder });
+});
+
+router.post('/email/preview', async (req, res) => {
+  const b = req.body || {};
+  const event = await findEvent(b.eventId);
+  const s = await getSettings();
+  let sampleBooking = null;
+  if (b.bookingId && mongoose.isValidObjectId(b.bookingId)) {
+    sampleBooking = await Booking.findOne({ _id: b.bookingId, event: event._id }).populate('user', 'name email').lean();
+  }
+  if (!sampleBooking) {
+    sampleBooking = await Booking.findOne({ event: event._id }).populate('user', 'name email').lean();
+  }
+  if (!sampleBooking) {
+    sampleBooking = { seatId: 'B12', ticketCode: 'A1B2C3D4E5F6A1B2C3D4E5F6', user: { name: 'Shrikant' } };
+  }
+
+  const vars = buildTemplateVars({ event, booking: sampleBooking, fallbackEmail: 'student@gmu.ac.in' });
+  const subjTpl = String(b.subject || s.reminderEmail.subject || DEFAULT_REMINDER_SUBJECT).trim();
+  const bodyTpl = String(b.bodyTemplate || s.reminderEmail.bodyTemplate || DEFAULT_REMINDER_BODY).trim();
+  const subject = toPlainText(renderTemplateText(subjTpl, vars));
+  const renderedBody = renderTemplateText(bodyTpl, vars);
+  const html = renderBrandedEmailHtml({
+    subject,
+    renderedBody,
+    logoSrc: '/img/logo.png',
+    fromEmail: s.reminderEmail.fromEmail,
+  });
+  res.json({ subject, text: toPlainText(renderedBody), html });
+});
+
+router.post('/email/send', async (req, res) => {
+  const b = req.body || {};
+  const event = await findEvent(b.eventId);
+  const bookings = await Booking.find({ event: event._id })
+    .populate('user', 'name email')
+    .lean();
+
+  const subjectTemplate = String(b.subject || '').trim() || undefined;
+  const bodyTemplate = String(b.bodyTemplate || '').trim() || undefined;
+
+  if (b.testEmail) {
+    const testEmail = String(b.testEmail).trim().toLowerCase();
+    if (!EMAIL_CHECK_RE.test(testEmail)) throw httpError(400, 'Please enter a valid test email address.');
+    const sampleBooking = bookings[0] || { seatId: 'B12', ticketCode: 'A1B2C3D4E5F6A1B2C3D4E5F6' };
+    const result = await sendReminderBatch({
+      event,
+      targets: [{ email: testEmail, name: req.user.name || 'Admin Test', booking: sampleBooking }],
+      subjectTemplate,
+      bodyTemplate,
+      sentBy: req.user._id,
+      mode: 'test',
+    });
+    if (result.failedCount && !result.sentCount) {
+      throw httpError(502, result.errors[0] || 'Failed to send test email.');
+    }
+    return res.json({ ok: true, isTest: true, ...result });
+  }
+
+  const targetMode = ['all', 'unreminded', 'selected', 'manual'].includes(b.targetMode) ? b.targetMode : 'all';
+  const targets = [];
+
+  if (targetMode === 'all' || targetMode === 'unreminded') {
+    for (const bk of bookings) {
+      if (!bk.user?.email || !EMAIL_CHECK_RE.test(bk.user.email)) continue;
+      if (targetMode === 'unreminded' && bk.reminderSentAt) continue;
+      targets.push({ email: bk.user.email, name: bk.user.name, booking: bk });
+    }
+  } else if (targetMode === 'selected') {
+    const wanted = new Set(Array.isArray(b.bookingIds) ? b.bookingIds.map(String) : []);
+    for (const bk of bookings) {
+      if (!wanted.has(String(bk._id))) continue;
+      if (!bk.user?.email || !EMAIL_CHECK_RE.test(bk.user.email)) continue;
+      targets.push({ email: bk.user.email, name: bk.user.name, booking: bk });
+    }
+  }
+
+  const manualEmails = parseManualEmails(b.manualEmails);
+  if (manualEmails.length) {
+    const bookingByEmail = new Map();
+    for (const bk of bookings) {
+      const em = String(bk.user?.email || '').trim().toLowerCase();
+      if (em) bookingByEmail.set(em, bk);
+    }
+    for (const email of manualEmails) {
+      const matched = bookingByEmail.get(email) || null;
+      targets.push({
+        email,
+        name: matched?.user?.name || email.split('@')[0],
+        booking: matched,
+      });
+    }
+  }
+
+  if (!targets.length) {
+    throw httpError(400, 'Select at least one participant or enter a valid recipient email.');
+  }
+
+  const result = await sendReminderBatch({
+    event,
+    targets,
+    subjectTemplate,
+    bodyTemplate,
+    sentBy: req.user._id,
+    mode: 'manual',
+  });
+
+  if (result.failedCount && !result.sentCount) {
+    throw httpError(502, result.errors[0] || 'Failed to deliver reminder emails.');
+  }
+
+  res.json({ ok: true, ...result });
 });
 
 module.exports = router;

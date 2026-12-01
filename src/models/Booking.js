@@ -9,6 +9,7 @@ const bookingSchema = new mongoose.Schema(
     ticketCode: { type: String, required: true, unique: true }, // random, unguessable — this is what the QR holds
     scannedAt: { type: Date, default: null },
     scannedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    reminderSentAt: { type: Date, default: null },
   },
   { timestamps: true }
 );
@@ -18,5 +19,6 @@ const bookingSchema = new mongoose.Schema(
 bookingSchema.index({ event: 1, seatId: 1 }, { unique: true });
 bookingSchema.index({ event: 1, user: 1 }, { unique: true });
 bookingSchema.index({ user: 1, createdAt: -1 });
+bookingSchema.index({ event: 1, reminderSentAt: 1 });
 
 module.exports = mongoose.model('Booking', bookingSchema);

@@ -13,7 +13,7 @@
   <link
     href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@700;800;900&family=Instrument+Sans:wght@400;500;600;700&display=swap"
     rel="stylesheet">
-  <link rel="stylesheet" href="/css/style.css?v=7">
+  <link rel="stylesheet" href="/css/style.css?v=8">
   <style>
     .admin-top {
       display: flex;
@@ -310,11 +310,12 @@
     <!-- SETTINGS -->
     <section id="view-settings" class="hidden">
       <h1 class="manage-title">Settings</h1>
-      <p class="muted" style="margin:4px 0 16px">Configure permanent auditorium seat locks and login page UI
-        customizations.</p>
+      <p class="muted" style="margin:4px 0 16px">Configure permanent auditorium seat locks, login page UI
+        customizations, and automated participant reminder emails.</p>
       <div class="tabs" id="settingsTabs" style="margin-bottom:18px">
         <button class="tab active" data-stab="seats">Manage Seats</button>
         <button class="tab" data-stab="ui">UI Customizations</button>
+        <button class="tab" data-stab="email">Reminder Emails</button>
       </div>
 
       <div id="stab-seats" class="admin-seats">
@@ -351,13 +352,190 @@
         </div>
         <div class="wizard-list" id="slidesEditorList"></div>
       </div>
+
+      <div id="stab-email" class="hidden email-grid">
+        <!-- Sender status & config -->
+        <div class="panel">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+            <div>
+              <h3 style="font-family:var(--display);font-size:26px;font-weight:800">Official Event Reminder Emails</h3>
+              <p class="muted small">Admin-only automated &amp; manual reminder system from <b
+                  id="emSenderLabel">gmuniversityevents@gmail.com</b> with GM University <b>logo.png</b> header.</p>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              <span class="pill" id="emTransportPill">Checking sender…</span>
+              <button type="button" class="btn sm" id="emToggleConnBtn">Configure Sender</button>
+            </div>
+          </div>
+
+          <div id="emConnPanel" class="hidden"
+            style="margin-top:16px;padding-top:16px;border-top:1px solid var(--line-2);display:grid;gap:12px">
+            <div class="panel small muted" style="padding:10px 14px;line-height:1.55">
+              <b style="color:var(--spot)">Setup for gmuniversityevents@gmail.com:</b>
+              Enable 2-Step Verification on the Google account → create a 16-character <b>App Password</b> → paste it
+              below (or set <code>GMAIL_APP_PASSWORD</code> in <code>.env</code>). For Render Free Tier later, you can
+              also plug in an HTTPS Apps Script Webhook URL.
+            </div>
+            <div class="row2">
+              <div class="field" style="margin-bottom:0">
+                <label for="emFromName">Sender Display Name</label>
+                <input class="input" id="emFromName" placeholder="GMU Events Team">
+              </div>
+              <div class="field" style="margin-bottom:0">
+                <label for="emFromEmail">Official Sender Email</label>
+                <input class="input" id="emFromEmail" type="email" placeholder="gmuniversityevents@gmail.com">
+              </div>
+            </div>
+            <div class="row2">
+              <div class="field" style="margin-bottom:0">
+                <label for="emAppPass">Gmail App Password <span class="muted small" id="emAppPassHint"></span></label>
+                <input class="input" id="emAppPass" type="password" autocomplete="new-password"
+                  placeholder="16-char Google App Password (leave blank to keep)">
+              </div>
+              <div class="field" style="margin-bottom:0">
+                <label for="emWebhookUrl">Optional HTTPS Webhook URL <span class="muted small">(needed on Render Free Tier)</span></label>
+                <input class="input" id="emWebhookUrl" type="url" placeholder="https://script.google.com/macros/s/.../exec">
+              </div>
+            </div>
+            <details class="panel small" style="padding:10px 14px;background:rgba(16,4,8,.45)">
+              <summary style="cursor:pointer;font-weight:600;color:var(--spot)">Render Free Tier Setup: Copy Google Apps Script Webhook Code</summary>
+              <p class="muted small" style="margin:8px 0">Render Free Tier blocks SMTP ports 465/587. On <b>script.google.com</b> (signed in as <b>gmuniversityevents@gmail.com</b>), create a project, paste this code, deploy as <b>Web app (Execute as: Me, Who has access: Anyone)</b>, and paste the <code>/exec</code> URL above:</p>
+              <pre id="emAppsScriptCode" style="white-space:pre-wrap;font-size:11.5px;background:rgba(0,0,0,.35);padding:10px;border-radius:10px;overflow-x:auto;color:#f3e6d3">function doPost(e) {
+  var d = JSON.parse(e.postData.contents);
+  var opts = { name: d.fromName || 'GMU Events Team', htmlBody: d.htmlCid || d.html };
+  if (d.logoBase64) {
+    opts.inlineImages = { 'gmu-logo': Utilities.newBlob(Utilities.base64Decode(d.logoBase64), 'image/png', 'logo.png') };
+  }
+  GmailApp.sendEmail(d.to, d.subject, d.text || '', opts);
+  return ContentService.createTextOutput(JSON.stringify({ ok: true })).setMimeType(ContentService.MimeType.JSON);
+}</pre>
+              <button type="button" class="btn sm" id="emCopyScriptBtn" style="margin-top:8px">Copy Apps Script</button>
+            </details>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:space-between">
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <button type="button" class="btn sm btn-spot" id="emSaveConnBtn">Save Connection</button>
+                <button type="button" class="btn sm btn-danger hidden" id="emClearPassBtn">Clear Saved Password</button>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+                <input class="input" id="emTestAddr" type="email" placeholder="Test email address" style="width:230px">
+                <button type="button" class="btn sm" id="emSendTestBtn">Send Test Email</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Step 1: Select Event + Auto Reminder -->
+        <div class="panel">
+          <div class="row2" style="align-items:end">
+            <div class="field" style="margin-bottom:0">
+              <label for="emEventSelect">1. Select Event</label>
+              <select class="input" id="emEventSelect"></select>
+            </div>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding-bottom:6px">
+              <div id="emEventStats" class="muted small">Pick an event to load participants.</div>
+              <button type="button" class="btn sm" id="emRefreshRecipBtn">Refresh List</button>
+            </div>
+          </div>
+
+          <div
+            style="margin-top:16px;padding:14px 16px;border-radius:14px;background:rgba(16,4,8,.5);border:1px solid var(--line-2);display:grid;gap:10px">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+              <label class="check" style="margin:0;font-weight:600;color:var(--ink)">
+                <input type="checkbox" id="emAutoEnabled">
+                Automatic Reminder Email for this event
+              </label>
+              <span class="pill" id="emAutoStatusPill">Auto-reminder OFF</span>
+            </div>
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+              <span class="small muted">Send automatically</span>
+              <input class="input" id="emAutoHours" type="number" min="0.25" max="720" step="0.25" value="24"
+                style="width:88px" aria-label="Hours before event">
+              <span class="small muted">hours before event starts (to unreminded participants)</span>
+              <button type="button" class="btn sm btn-spot" id="emSaveAutoBtn">Save Auto Schedule</button>
+            </div>
+            <div class="small muted" id="emAutoMeta"></div>
+          </div>
+        </div>
+
+        <!-- Step 2: Select Recipients -->
+        <div class="panel">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px">
+            <label style="font-weight:700;font-size:15px">2. Choose Recipients</label>
+            <span class="pill spot" id="emTargetCountPill">0 recipients selected</span>
+          </div>
+          <div class="email-modes" id="emModeBtns">
+            <button type="button" class="email-mode-btn active" data-mode="all">All Participants (<span
+                id="emCntAll">0</span>)</button>
+            <button type="button" class="email-mode-btn" data-mode="unreminded">Not Reminded Yet (<span
+                id="emCntUnreminded">0</span>)</button>
+            <button type="button" class="email-mode-btn" data-mode="selected">Specific Participants</button>
+            <button type="button" class="email-mode-btn" data-mode="manual">Manual Emails Only</button>
+          </div>
+
+          <div id="emSpecificWrap" class="hidden" style="margin-bottom:14px">
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px">
+              <input class="input" id="emRecipSearch" placeholder="Search participant name, email, seat, or department…"
+                style="flex:1;min-width:220px">
+              <button type="button" class="btn sm" id="emPickAllBtn">Select All</button>
+              <button type="button" class="btn sm" id="emPickUnremindedBtn">Only Unreminded</button>
+              <button type="button" class="btn sm" id="emPickNoneBtn">Clear</button>
+            </div>
+            <div class="email-recip-list" id="emRecipList"></div>
+          </div>
+
+          <div class="field" style="margin-bottom:0">
+            <label for="emManualEmails">Additional or Manual Email(s) <span class="muted small">(comma, space, or new-line
+                separated)</span></label>
+            <textarea class="input" id="emManualEmails" style="min-height:60px"
+              placeholder="e.g. student@gmail.com, hod@gmu.ac.in"></textarea>
+          </div>
+        </div>
+
+        <!-- Step 3: Edit Email Subject & Body + Preview & Send -->
+        <div class="panel">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px">
+            <label style="font-weight:700;font-size:15px">3. Customize Email Content</label>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button type="button" class="btn sm" id="emSaveTplBtn">Save Template</button>
+              <button type="button" class="btn sm btn-danger" id="emResetTplBtn">Reset Default</button>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="emSubject">Email Subject</label>
+            <input class="input" id="emSubject" placeholder="Reminder: {{event_name}} — Your Seat {{seat_number}}">
+          </div>
+
+          <div class="field" style="margin-bottom:8px">
+            <label for="emBody">Email Body <span class="muted small">(click a variable to insert · supports
+                **bold** and - bullets)</span></label>
+            <div class="email-token-row" id="emTokenRow"></div>
+            <textarea class="input" id="emBody" style="min-height:330px;font-family:inherit;line-height:1.55"></textarea>
+          </div>
+
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:14px">
+            <span class="small muted">Includes GM University <b>logo.png</b> header &amp; personalized seat details for each
+              student.</span>
+            <div style="display:flex;gap:10px;flex-wrap:wrap">
+              <button type="button" class="btn" id="emPreviewBtn">Preview Email</button>
+              <button type="button" class="btn btn-spot lg" id="emSendBtn">Send Reminder Emails</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Recent Reminder Logs -->
+        <div class="panel">
+          <h3 style="font-family:var(--display);font-size:22px;font-weight:800;margin-bottom:10px">Recent Email Activity</h3>
+          <div id="emLogsList" class="muted small">No reminder emails sent yet.</div>
+        </div>
+      </div>
     </section>
   </main>
 
   <script src="/js/common.js?v=6"></script>
   <script src="/js/seatmap.js?v=2"></script>
   <script src="/js/admin-wizard.js?v=3"></script>
-  <script src="/js/admin-settings.js?v=1"></script>
+  <script src="/js/admin-settings.js?v=3"></script>
   <script src="/js/admin.js?v=9"></script>
 </body>
 

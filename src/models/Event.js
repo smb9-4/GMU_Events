@@ -71,6 +71,12 @@ const eventSchema = new mongoose.Schema(
     openRowCount: { type: Number, default: 5, min: 1, max: 20 },
     lockedSeats: { type: [String], default: [] }, // reserved for guests etc.
     layoutKey: { type: String, default: 'hallama' },
+    autoReminder: {
+      enabled: { type: Boolean, default: false },
+      hoursBefore: { type: Number, default: 24, min: 0.25, max: 720 },
+      lastRunAt: { type: Date, default: null },
+      sentCount: { type: Number, default: 0 },
+    },
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
   },
   { timestamps: true }
