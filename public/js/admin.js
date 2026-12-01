@@ -299,17 +299,23 @@ async function openManage(id) {
   showView('manage');
   const url = `/api/events/${id}/seats`;
   let mounted = false;
+  let mountedLayout = '';
   const mountManage = (nextState) => {
     seatState = nextState;
     current = seatState.event;
     $('mTitle').textContent = current.title;
-    if (!mounted) {
-      mounted = true;
+    const sig = layoutSig(seatState.layout);
+    const rebuildMap = () => {
+      mountedLayout = sig;
       $('rowSelect').innerHTML = seatState.layout.rows.map((r) => `<option value="${r.label}">Row ${r.label}</option>`).join('');
-      $('adminLegend').innerHTML = legendHtml(['available', 'closed', 'booked', 'scanned', 'locked']);
       $('adminMap').innerHTML = '';
       $('adminMap').className = '';
       adminMap = new SeatMap($('adminMap'), { layout: seatState.layout, onSeatTap: onAdminSeatTap, mode: 'admin' });
+    };
+    if (!mounted) {
+      mounted = true;
+      $('adminLegend').innerHTML = legendHtml(['available', 'closed', 'booked', 'scanned', 'locked']);
+      rebuildMap();
       showManageTab('seats');
       openCreateWizard($('editFormBox'), async () => {
         const full = await API.get(`/api/events/${current.id}`);
@@ -318,6 +324,8 @@ async function openManage(id) {
         refreshManage();
       }, () => showManageTab('seats'), current);
       $('deleteEventBtn').onclick = deleteEvent;
+    } else if (sig && sig !== mountedLayout) {
+      rebuildMap();
     }
     renderManage();
   };
@@ -386,13 +394,15 @@ function renderManage() {
   const limitBtn = $('toggleRowLimitBtn');
   const countInp = $('freeRowCount');
   const freeNBtn = $('freeNRowsBtn');
+  const maxRows = Math.max(1, (s.layout?.rows?.length || 19) - 1);
   if (limitBtn && countInp && freeNBtn) {
     const enabled = Boolean(s.event.rowLimitEnabled);
     const count = s.event.openRowCount || 5;
     limitBtn.textContent = `Row Limit: ${enabled ? 'ON' : 'OFF'}`;
     limitBtn.className = `btn sm ${enabled ? 'btn-spot' : ''}`;
-    if (document.activeElement !== countInp) countInp.value = count;
-    const n = Math.max(1, Math.min(19, Number(countInp.value) || 5));
+    countInp.max = String(maxRows);
+    if (document.activeElement !== countInp) countInp.value = Math.min(maxRows, count);
+    const n = Math.max(1, Math.min(maxRows, Number(countInp.value) || 5));
     freeNBtn.textContent = `Open ${n} ${n === 1 ? 'row' : 'rows'}`;
   }
 
@@ -424,17 +434,18 @@ function bindSeatTools() {
   $('lockRowBtn').onclick = () => rowAction(true);
   $('unlockRowBtn').onclick = () => rowAction(false);
 
+  const maxRows = () => Math.max(1, (seatState?.layout?.rows?.length || 19) - 1);
   const countInp = $('freeRowCount');
   const freeNBtn = $('freeNRowsBtn');
   const syncFreeLabel = () => {
-    const n = Math.max(1, Math.min(19, Number(countInp.value) || 1));
+    const n = Math.max(1, Math.min(maxRows(), Number(countInp.value) || 1));
     freeNBtn.textContent = `Open ${n} ${n === 1 ? 'row' : 'rows'}`;
   };
   countInp.addEventListener('input', syncFreeLabel);
   syncFreeLabel();
 
   const applyRowLimit = async (enabled) => {
-    const n = Math.max(1, Math.min(19, Number(countInp.value) || 5));
+    const n = Math.max(1, Math.min(maxRows(), Number(countInp.value) || 5));
     countInp.value = n;
     syncFreeLabel();
     try {

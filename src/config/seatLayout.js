@@ -5,11 +5,11 @@
  * Columns are measured in "seat widths" from the far-left edge of the hall,
  * so fractional starts reproduce the exact staggered shape of the hall.
  * Seat numbers run continuously left → right across all blocks in a row
- * (e.g. row B: 1-3 left, 4-16 centre, 17-22 right), exactly as in the image.
+ * (e.g. row B: 1-3 left, 4-19 centre, 20-25 right), exactly as in the image.
  */
 const ROW_BLOCKS = [
   ['A', [[6.65, 2], [14.27, 12], [33.0, 3]]],
-  ['B', [[5.65, 3], [14.27, 13], [33.0, 6]]],
+  ['B', [[5.65, 3], [14.27, 16], [33.0, 6]]],
   ['C', [[3, 6], [11.75, 19], [33.6, 6]]],
   ['D', [[3, 6], [11.75, 19], [33.6, 9]]],
   ['E', [[0, 9], [11.75, 19], [33.6, 7]]],
@@ -20,7 +20,6 @@ const ROW_BLOCKS = [
   ['J', [[11.3, 19]]],
   ['K', [[11.3, 19]]],
   ['L', [[11.3, 19]]],
-  ['M', [[11.3, 19]]],
   ['N', [[15.1, 5], [22.9, 5]]],
   ['O', [[13.2, 7], [23.0, 7]]],
   ['P', [[13.2, 7], [23.0, 7]]],

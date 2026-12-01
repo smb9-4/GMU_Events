@@ -5,7 +5,11 @@ const API_BASE = /(web\.app|firebaseapp\.com|gmubookings\.online)$/i.test(locati
   : '';
 const TOKEN_KEY = 'gmu_auth_token';
 const USER_KEY = 'gmu_user_cache';
-const SWR_PREFIX = 'gmu_swr_v1:';
+const SWR_PREFIX = 'gmu_swr_v2:';
+
+function layoutSig(layout) {
+  return layout?.rows?.map((r) => `${r.label}:${r.seats?.length || 0}`).join(',') || '';
+}
 
 if (API_BASE && document.head) {
   const pre = document.createElement('link');
